@@ -14,6 +14,7 @@ import com.example.data.local.UserAppSettings
 import com.example.data.model.DiscoveryFeedBundle
 import com.example.data.model.FeedPostDoc
 import com.example.data.model.LyricLine
+import com.example.data.model.RecommendedPick
 import com.example.data.model.SonicDnaProfile
 import com.example.data.model.SoundscapePreset
 import com.example.data.model.Track
@@ -112,6 +113,18 @@ class PulseViewModel(
     private val _discoveryState = MutableStateFlow<UiState<DiscoveryFeedBundle>>(UiState.Loading)
     val discoveryState: StateFlow<UiState<DiscoveryFeedBundle>> = _discoveryState.asStateFlow()
 
+    private val _isLoadingMoreHero = MutableStateFlow(false)
+    val isLoadingMoreHero: StateFlow<Boolean> = _isLoadingMoreHero.asStateFlow()
+
+    private val _hasMoreHeroPicks = MutableStateFlow(true)
+    val hasMoreHeroPicks: StateFlow<Boolean> = _hasMoreHeroPicks.asStateFlow()
+
+    private val _isLoadingMoreDiscovery = MutableStateFlow(false)
+    val isLoadingMoreDiscovery: StateFlow<Boolean> = _isLoadingMoreDiscovery.asStateFlow()
+
+    private val _hasMoreDiscovery = MutableStateFlow(true)
+    val hasMoreDiscovery: StateFlow<Boolean> = _hasMoreDiscovery.asStateFlow()
+
     private val _searchResults = MutableStateFlow<List<Track>>(emptyList())
     val searchResults: StateFlow<List<Track>> = _searchResults.asStateFlow()
 
@@ -142,18 +155,21 @@ class PulseViewModel(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
-    private val _activeMoodMix = MutableStateFlow<String?>(null)
-    val activeMoodMix: StateFlow<String?> = _activeMoodMix.asStateFlow()
-
     private var lastLoadedTrackId: String? = null
     private var lastReportedError: String? = null
     private var isNowPlayingOpen: Boolean = false
     private var lastMoodPrompt: String? = null
     private var latestFriendPosts: List<FeedPostDoc> = emptyList()
+    private var heroPage: Int = 0
+    private var discoveryPage: Int = 0
+    private var heroOverflowPool: List<RecommendedPick> = emptyList()
+    private var discoveryOverflowPool: List<RecommendedPick> = emptyList()
+    private val dismissedDiscoveryIds = mutableSetOf<String>()
     private val searchSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private var searchJob: Job? = null
     private var likedRecsJob: Job? = null
-    private var moodMixJob: Job? = null
+    private var heroLoadMoreJob: Job? = null
+    private var discoveryLoadMoreJob: Job? = null
 
     private var hasRestoredEqFromPrefs = false
 
@@ -177,7 +193,7 @@ class PulseViewModel(
         viewModelScope.launch {
             prefsRepo.settingsFlow.collect { current ->
                 playbackController.setCrossfadeSeconds(current.crossfadeSeconds)
-                playbackController.setSmartFadeOutEnabled(current.smartFadeOutEnabled)
+                playbackController.setSmartFadeOutEnabled(true)
                 youTubeClient.preferHighQuality = current.highResStreaming
                 val syncSource = if (!hasLoggedInitialAuthSync) "prefs_startup_restore" else "prefs_update"
                 youTubeClient.setYouTubeAuthSession(
@@ -293,6 +309,15 @@ class PulseViewModel(
         showLoading: Boolean = true
     ) {
         lastMoodPrompt = moodPrompt
+        heroLoadMoreJob?.cancel()
+        discoveryLoadMoreJob?.cancel()
+        heroPage = 0
+        discoveryPage = 0
+        heroOverflowPool = emptyList()
+        discoveryOverflowPool = emptyList()
+        _isLoadingMoreHero.value = false
+        _isLoadingMoreDiscovery.value = false
+
         viewModelScope.launch {
             if (showLoading || _discoveryState.value !is UiState.Success) {
                 _discoveryState.value = UiState.Loading
@@ -308,18 +333,7 @@ class PulseViewModel(
                 var fetchedYtLikedRecs = emptyList<Track>()
                 if (!offline) {
                     val preferredGenres = liveDna.topGenres
-                    val recentArtists = (likedTracks + roomSnapshot
-                        .filter { it.lastPlayedAt > 0L || it.isLiked }
-                        .sortedByDescending { maxOf(it.lastPlayedAt, if (it.isLiked) 1L else 0L) })
-                        .map { it.artist }
-                        .filter {
-                            it.isNotBlank() &&
-                                !it.equals("YouTube Music", true) &&
-                                !it.equals("Local Device", true) &&
-                                !it.equals("Cloud Drive", true)
-                        }
-                        .distinct()
-                        .take(3)
+                    val recentArtists = collectRecentArtistSeeds(likedTracks, roomSnapshot)
 
                     coroutineScope {
                         val ytDeferred = async {
@@ -328,7 +342,7 @@ class PulseViewModel(
                                     moodPrompt = moodPrompt,
                                     preferredGenres = preferredGenres,
                                     recentArtists = recentArtists,
-                                    limit = 24
+                                    limit = 36
                                 )
                             } catch (e: CancellationException) {
                                 throw e
@@ -342,7 +356,7 @@ class PulseViewModel(
                                 youTubeClient.fetchLikedBasedRecommendations(
                                     likedTracks = likedTracks,
                                     preferredGenres = preferredGenres,
-                                    limit = 24
+                                    limit = 36
                                 )
                             } catch (e: CancellationException) {
                                 throw e
@@ -374,7 +388,8 @@ class PulseViewModel(
                     else -> (roomSnapshot + allLibraryTracks.value + _remoteCatalog.value)
                         .distinctBy { it.id }
                         .ifEmpty { libraryRepo.getOfflinePlayableSnapshot() }
-                }
+                }.filterNot { it.id in dismissedDiscoveryIds }
+
                 val bundle = recommendationEngine.buildRecommendations(
                     candidates = candidates,
                     signals = signals,
@@ -382,6 +397,26 @@ class PulseViewModel(
                     moodPrompt = moodPrompt,
                     offlineMode = offline
                 )
+
+                val allScored = recommendationEngine.scoreCandidatesStage1(
+                    candidates = candidates,
+                    signals = signals,
+                    friendFeedPosts = latestFriendPosts,
+                    sonicDna = bundle.sonicDna,
+                    moodFilter = moodPrompt
+                )
+                val shownHeroIds = bundle.heroPicks.mapTo(HashSet()) { it.track.id }
+                val shownExploreIds = bundle.explorePicks.mapTo(HashSet()) { it.track.id }
+                heroOverflowPool = allScored.filter { it.track.id !in shownHeroIds && it.track.id !in dismissedDiscoveryIds }
+                discoveryOverflowPool = allScored.filter {
+                    it.track.id !in shownHeroIds &&
+                        it.track.id !in shownExploreIds &&
+                        it.track.id !in dismissedDiscoveryIds
+                }
+
+                _hasMoreHeroPicks.value = !offline || heroOverflowPool.isNotEmpty()
+                _hasMoreDiscovery.value = !offline || discoveryOverflowPool.isNotEmpty()
+
                 val ytOnlyBento = (fetchedYtLikedRecs.map { mergeSavedFlags(it, roomById[it.id]) } +
                     (bundle.heroPicks + bundle.replayPicks + bundle.explorePicks).map { it.track }
                         .filter { it.sourceType == TrackSourceType.YOUTUBE })
@@ -403,6 +438,218 @@ class PulseViewModel(
                 )
             }
         }
+    }
+
+    fun loadMoreHeroPicks() {
+        val currentState = _discoveryState.value as? UiState.Success ?: return
+        if (_isLoadingMoreHero.value || !_hasMoreHeroPicks.value) return
+        if (heroLoadMoreJob?.isActive == true) return
+
+        heroLoadMoreJob = viewModelScope.launch {
+            _isLoadingMoreHero.value = true
+            try {
+                val pageBatchSize = 12
+                val currentHeroIds = currentState.data.heroPicks.mapTo(HashSet()) { it.track.id }
+                val collected = mutableListOf<RecommendedPick>()
+
+                val remainingOverflow = mutableListOf<RecommendedPick>()
+                for (pick in heroOverflowPool) {
+                    if (pick.track.id in currentHeroIds || pick.track.id in dismissedDiscoveryIds) continue
+                    if (collected.size < pageBatchSize) {
+                        collected.add(pick)
+                        currentHeroIds.add(pick.track.id)
+                    } else {
+                        remainingOverflow.add(pick)
+                    }
+                }
+                heroOverflowPool = remainingOverflow
+
+                val offline = settings.value.offlineMode
+                if (collected.size < pageBatchSize && !offline) {
+                    heroPage += 1
+                    val roomSnapshot = libraryRepo.getAllTracksSnapshot()
+                    val signals = libraryRepo.getRecentSignals()
+                    val liveDna = recommendationEngine.computeSonicDna(signals, roomSnapshot)
+                    val likedTracks = collectLikedSeedTracks(roomSnapshot, signals)
+                    val recentArtists = collectRecentArtistSeeds(likedTracks, roomSnapshot)
+                    val excluded = currentHeroIds + dismissedDiscoveryIds
+
+                    val fetched = youTubeClient.fetchPaginatedDiscoveryBatch(
+                        page = heroPage,
+                        moodPrompt = lastMoodPrompt,
+                        preferredGenres = liveDna.topGenres,
+                        likedTracks = likedTracks,
+                        recentArtists = recentArtists,
+                        excludedIds = excluded,
+                        targetCount = 24
+                    )
+
+                    if (fetched.isNotEmpty()) {
+                        val roomById = roomSnapshot.associateBy { it.id }
+                        val merged = fetched.map { mergeSavedFlags(it, roomById[it.id]) }
+                        libraryRepo.cacheRemoteCatalog(merged)
+                        _remoteCatalog.update { existing -> (existing + merged).distinctBy { it.id } }
+
+                        val scored = recommendationEngine.scoreCandidatesStage1(
+                            candidates = merged,
+                            signals = signals,
+                            friendFeedPosts = latestFriendPosts,
+                            sonicDna = liveDna,
+                            moodFilter = lastMoodPrompt
+                        )
+                        val extraForPool = mutableListOf<RecommendedPick>()
+                        for (pick in scored) {
+                            if (!currentHeroIds.add(pick.track.id)) continue
+                            if (collected.size < pageBatchSize) {
+                                collected.add(pick)
+                            } else {
+                                extraForPool.add(pick)
+                            }
+                        }
+                        if (extraForPool.isNotEmpty()) {
+                            heroOverflowPool = heroOverflowPool + extraForPool
+                        }
+                    }
+                }
+
+                if (collected.isNotEmpty()) {
+                    _discoveryState.update { state ->
+                        if (state is UiState.Success) {
+                            val updatedHero = (state.data.heroPicks + collected).distinctBy { it.track.id }
+                            state.copy(data = state.data.copy(heroPicks = updatedHero))
+                        } else state
+                    }
+                }
+
+                if (offline && heroOverflowPool.isEmpty()) {
+                    _hasMoreHeroPicks.value = false
+                } else if (!offline && collected.isEmpty() && heroPage >= 6) {
+                    _hasMoreHeroPicks.value = false
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("PulseVM", "loadMoreHeroPicks failed: ${e.message}")
+            } finally {
+                _isLoadingMoreHero.value = false
+            }
+        }
+    }
+
+    fun loadMoreDiscoveryTracks() {
+        val currentState = _discoveryState.value as? UiState.Success ?: return
+        if (_isLoadingMoreDiscovery.value || !_hasMoreDiscovery.value) return
+        if (discoveryLoadMoreJob?.isActive == true) return
+
+        discoveryLoadMoreJob = viewModelScope.launch {
+            _isLoadingMoreDiscovery.value = true
+            try {
+                val pageBatchSize = RecommendationEngine.DISCOVERY_PAGE_SIZE
+                val currentShownIds = (currentState.data.heroPicks + currentState.data.explorePicks)
+                    .mapTo(HashSet()) { it.track.id }
+                val collected = mutableListOf<RecommendedPick>()
+
+                val remainingOverflow = mutableListOf<RecommendedPick>()
+                for (pick in discoveryOverflowPool) {
+                    if (pick.track.id in currentShownIds || pick.track.id in dismissedDiscoveryIds) continue
+                    if (collected.size < pageBatchSize) {
+                        collected.add(pick)
+                        currentShownIds.add(pick.track.id)
+                    } else {
+                        remainingOverflow.add(pick)
+                    }
+                }
+                discoveryOverflowPool = remainingOverflow
+
+                val offline = settings.value.offlineMode
+                if (collected.size < pageBatchSize && !offline) {
+                    discoveryPage += 1
+                    val needed = pageBatchSize - collected.size
+                    val roomSnapshot = libraryRepo.getAllTracksSnapshot()
+                    val signals = libraryRepo.getRecentSignals()
+                    val liveDna = recommendationEngine.computeSonicDna(signals, roomSnapshot)
+                    val likedTracks = collectLikedSeedTracks(roomSnapshot, signals)
+                    val recentArtists = collectRecentArtistSeeds(likedTracks, roomSnapshot)
+                    val excluded = currentShownIds + dismissedDiscoveryIds
+
+                    val fetched = youTubeClient.fetchPaginatedDiscoveryBatch(
+                        page = discoveryPage,
+                        moodPrompt = lastMoodPrompt,
+                        preferredGenres = liveDna.topGenres,
+                        likedTracks = likedTracks,
+                        recentArtists = recentArtists,
+                        excludedIds = excluded,
+                        targetCount = needed + 10
+                    )
+
+                    if (fetched.isNotEmpty()) {
+                        val roomById = roomSnapshot.associateBy { it.id }
+                        val merged = fetched.map { mergeSavedFlags(it, roomById[it.id]) }
+                        libraryRepo.cacheRemoteCatalog(merged)
+                        _remoteCatalog.update { existing -> (existing + merged).distinctBy { it.id } }
+
+                        val scored = recommendationEngine.scoreCandidatesStage1(
+                            candidates = merged,
+                            signals = signals,
+                            friendFeedPosts = latestFriendPosts,
+                            sonicDna = liveDna,
+                            moodFilter = lastMoodPrompt
+                        )
+                        val extraForPool = mutableListOf<RecommendedPick>()
+                        for (pick in scored) {
+                            if (!currentShownIds.add(pick.track.id)) continue
+                            if (collected.size < pageBatchSize) {
+                                collected.add(pick)
+                            } else {
+                                extraForPool.add(pick)
+                            }
+                        }
+                        if (extraForPool.isNotEmpty()) {
+                            discoveryOverflowPool = discoveryOverflowPool + extraForPool
+                        }
+                    }
+                }
+
+                if (collected.isNotEmpty()) {
+                    _discoveryState.update { state ->
+                        if (state is UiState.Success) {
+                            val updatedExplore = (state.data.explorePicks + collected).distinctBy { it.track.id }
+                            state.copy(data = state.data.copy(explorePicks = updatedExplore))
+                        } else state
+                    }
+                }
+
+                if (offline && discoveryOverflowPool.isEmpty()) {
+                    _hasMoreDiscovery.value = false
+                } else if (!offline && collected.isEmpty() && discoveryPage >= 8) {
+                    _hasMoreDiscovery.value = false
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("PulseVM", "loadMoreDiscoveryTracks failed: ${e.message}")
+            } finally {
+                _isLoadingMoreDiscovery.value = false
+            }
+        }
+    }
+
+    private fun collectRecentArtistSeeds(
+        likedTracks: List<Track>,
+        roomSnapshot: List<Track>
+    ): List<String> {
+        return (likedTracks + roomSnapshot
+            .filter { it.lastPlayedAt > 0L || it.isLiked }
+            .sortedByDescending { maxOf(it.lastPlayedAt, if (it.isLiked) 1L else 0L) })
+            .map { it.artist }
+            .filter {
+                it.isNotBlank() &&
+                    !it.equals("YouTube Music", true) &&
+                    !it.equals("Local Device", true) &&
+                    !it.equals("Cloud Drive", true)
+            }
+            .distinct()
+            .take(5)
     }
 
     private fun collectLikedSeedTracks(
@@ -539,7 +786,6 @@ class PulseViewModel(
     }
 
     fun playTrack(track: Track, queue: List<Track> = allLibraryTracks.value) {
-        _activeMoodMix.value = null
         startPlaybackInternal(track, queue)
     }
 
@@ -550,106 +796,6 @@ class PulseViewModel(
             val persisted = libraryRepo.recordTrackPlayed(track)
             if (persisted != track) {
                 syncTrackStateAcrossUi(persisted)
-            }
-        }
-    }
-
-    fun playMoodMix(
-        moodTitle: String,
-        searchQuery: String,
-        toggleIfSame: Boolean = true
-    ) {
-        val cleanTitle = moodTitle.trim()
-        val cleanQuery = searchQuery.trim().ifBlank { cleanTitle }
-        if (cleanTitle.isBlank()) return
-
-        if (toggleIfSame &&
-            _activeMoodMix.value.equals(cleanTitle, ignoreCase = true) &&
-            playbackState.value.currentTrack != null
-        ) {
-            playbackController.togglePlayPause()
-            return
-        }
-
-        moodMixJob?.cancel()
-        _activeMoodMix.value = cleanTitle
-        moodMixJob = viewModelScope.launch {
-            _statusMessage.value = "Tuning $cleanTitle mix…"
-            try {
-                val isOffline = settings.value.offlineMode
-                val roomSnapshot = libraryRepo.getAllTracksSnapshot()
-                val roomById = roomSnapshot.associateBy { it.id }
-
-                var ytSearchError: String? = null
-                val mixTracks: List<Track> = if (isOffline) {
-                    val tokens = (cleanTitle + " " + cleanQuery)
-                        .lowercase()
-                        .split(Regex("[^a-z0-9]+"))
-                        .filter { it.length >= 3 }
-                    val offlineTracks = libraryRepo.getOfflinePlayableSnapshot()
-                    val matched = offlineTracks.filter { t ->
-                        tokens.any { tok ->
-                            t.mood.contains(tok, ignoreCase = true) ||
-                                t.genre.contains(tok, ignoreCase = true) ||
-                                t.title.contains(tok, ignoreCase = true) ||
-                                t.artist.contains(tok, ignoreCase = true)
-                        }
-                    }
-                    matched.ifEmpty { offlineTracks }
-                } else {
-                    val ytOutcome = try {
-                        youTubeClient.searchMusicChecked(cleanQuery, limit = 15)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w("PulseVM", "Mood mix YT search error: ${e.message}")
-                        com.example.data.remote.YouTubeSearchOutcome(
-                            tracks = emptyList(),
-                            errorMessage = YouTubeMusicClient.humanReadableSearchError(e)
-                        )
-                    }
-                    ytSearchError = ytOutcome.errorMessage
-                    val tokens = cleanTitle.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }
-                    val localMatched = (allLibraryTracks.value + roomSnapshot)
-                        .distinctBy { it.id }
-                        .filter { t ->
-                            tokens.any { tok ->
-                                t.title.contains(tok, true) ||
-                                    t.artist.contains(tok, true) ||
-                                    t.genre.contains(tok, true) ||
-                                    t.mood.contains(tok, true)
-                            }
-                        }
-                    (ytOutcome.tracks + localMatched)
-                        .distinctBy { it.id }
-                        .map { mergeSavedFlags(it, roomById[it.id]) }
-                }
-
-                if (mixTracks.isEmpty()) {
-                    _activeMoodMix.value = null
-                    _statusMessage.value = when {
-                        isOffline -> "No downloaded tracks match \"$cleanTitle\" in Offline Mode"
-                        !ytSearchError.isNullOrBlank() -> ytSearchError
-                        else -> "Couldn't find tracks for \"$cleanTitle\""
-                    }
-                    return@launch
-                }
-
-                val firstTrack = mixTracks.first()
-                startPlaybackInternal(firstTrack, mixTracks)
-                _statusMessage.value = "Playing $cleanTitle · ${firstTrack.title}"
-
-                if (!toggleIfSame) {
-                    refreshCatalogAndRecommendations(moodPrompt = cleanTitle, showLoading = false)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _activeMoodMix.value = null
-                _statusMessage.value = YouTubeMusicClient.humanReadableError(
-                    error = e,
-                    fallback = "Couldn't start $cleanTitle mix."
-                )
             }
         }
     }
@@ -786,6 +932,9 @@ class PulseViewModel(
     }
 
     fun dismissDiscoveryTrack(track: Track) {
+        dismissedDiscoveryIds.add(track.id)
+        heroOverflowPool = heroOverflowPool.filterNot { it.track.id == track.id }
+        discoveryOverflowPool = discoveryOverflowPool.filterNot { it.track.id == track.id }
         _discoveryState.update { state ->
             if (state is UiState.Success) {
                 val bundle = state.data

@@ -23,6 +23,11 @@ private const val TAG = "RecommendationEngine"
 
 class RecommendationEngine {
 
+    companion object {
+        const val INITIAL_HERO_PAGE_SIZE = 16
+        const val DISCOVERY_PAGE_SIZE = 50
+    }
+
     private val rankingSchema = Schema.obj(
         properties = mapOf(
             "djHeadline" to Schema.string(description = "Short vivid 6-10 word AI Mood DJ headline"),
@@ -363,14 +368,18 @@ class RecommendationEngine {
         val nonYtPicks = picks.filter { it.track.sourceType != TrackSourceType.YOUTUBE }
         val hero = if (ytPicks.isNotEmpty() && nonYtPicks.isNotEmpty()) {
             // Blend YouTube Music and local device picks in Top Personalized Picks
-            (ytPicks.take(3) + nonYtPicks.take(3) + picks).distinctBy { it.track.id }.take(6)
+            (ytPicks.take(INITIAL_HERO_PAGE_SIZE / 2) + nonYtPicks.take(INITIAL_HERO_PAGE_SIZE / 2) + picks)
+                .distinctBy { it.track.id }
+                .take(INITIAL_HERO_PAGE_SIZE)
         } else {
-            picks.take(6)
+            picks.take(INITIAL_HERO_PAGE_SIZE)
         }
         val heroIds = hero.mapTo(HashSet()) { it.track.id }
         val replays = picks.filter { it.category == "Replay Radar" }.ifEmpty { picks.drop(2).take(5) }
         val friends = picks.filter { it.category == "Friend Wave" }.ifEmpty { picks.drop(4).take(5) }
-        val explore = picks.filter { it.track.id !in heroIds }.ifEmpty { picks }
+        val explore = picks.filter { it.track.id !in heroIds }
+            .ifEmpty { picks }
+            .take(DISCOVERY_PAGE_SIZE)
         return DiscoveryFeedBundle(
             djHeadline = headline,
             djSubheadline = subheadline,

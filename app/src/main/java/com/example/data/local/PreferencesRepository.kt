@@ -88,7 +88,7 @@ class PreferencesRepository(private val context: Context) {
             eqReverbPreset = (prefs[Keys.EQ_REVERB_PRESET] ?: defaultPreset.reverbPreset).coerceIn(0, 6),
             highResStreaming = prefs[Keys.HIGH_RES_STREAMING] ?: true,
             crossfadeSeconds = (prefs[Keys.CROSSFADE_SECONDS] ?: 4).coerceIn(0, 12),
-            smartFadeOutEnabled = prefs[Keys.SMART_FADE_OUT] ?: true,
+            smartFadeOutEnabled = true,
             visualizerStyleIndex = (prefs[Keys.VISUALIZER_STYLE_INDEX] ?: 2).coerceIn(0, 2),
             visualizerHeightDp = (prefs[Keys.VISUALIZER_HEIGHT_DP] ?: 0).coerceIn(0, 220),
             visualizerVerticalPaddingDp = (prefs[Keys.VISUALIZER_VPAD_DP] ?: 4).coerceIn(0, 32),

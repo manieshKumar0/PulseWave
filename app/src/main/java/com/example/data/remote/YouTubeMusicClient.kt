@@ -648,14 +648,16 @@ class YouTubeMusicClient internal constructor(
         moodPrompt: String? = null,
         preferredGenres: List<String> = emptyList(),
         recentArtists: List<String> = emptyList(),
-        limit: Int = 24
+        limit: Int = 24,
+        page: Int = 0
     ): List<Track> = withContext(Dispatchers.IO) {
         val queries = buildDiscoveryQueries(
             moodPrompt = moodPrompt,
             preferredGenres = preferredGenres,
-            recentArtists = recentArtists
+            recentArtists = recentArtists,
+            page = page
         )
-        val perQuery = ((limit / queries.size.coerceAtLeast(1)) + 4).coerceIn(8, 18)
+        val perQuery = ((limit / queries.size.coerceAtLeast(1)) + 5).coerceIn(10, 24)
 
         val batches = coroutineScope {
             queries.map { q ->
@@ -704,13 +706,19 @@ class YouTubeMusicClient internal constructor(
     suspend fun fetchLikedBasedRecommendations(
         likedTracks: List<Track>,
         preferredGenres: List<String> = emptyList(),
-        limit: Int = 24
+        limit: Int = 24,
+        page: Int = 0
     ): List<Track> = withContext(Dispatchers.IO) {
         val likedArtists = extractLikedArtistSeeds(likedTracks)
-        val ytLikedSeeds = likedTracks
+        val ytWithVideoId = likedTracks
             .mapNotNull { track -> track.youtubeVideoId?.let { vid -> vid to track } }
             .distinctBy { it.first }
-            .take(3)
+        val seedOffset = if (ytWithVideoId.isNotEmpty()) (page * 2) % ytWithVideoId.size else 0
+        val ytLikedSeeds = if (ytWithVideoId.isEmpty()) {
+            emptyList()
+        } else {
+            (ytWithVideoId.drop(seedOffset) + ytWithVideoId.take(seedOffset)).take(3)
+        }
         val seedVideoIdSet = likedTracks.mapNotNull { it.youtubeVideoId }.toSet()
         val seedTrackKeySet = likedTracks.map { it.trackKey }.toSet()
 
@@ -719,13 +727,13 @@ class YouTubeMusicClient internal constructor(
                 ytLikedSeeds.take(2).map { (videoId, seedTrack) ->
                     async {
                         val nextRecs = runCatching {
-                            queryWebRemixNextRecommendations(videoId = videoId, limit = 12)
+                            queryWebRemixNextRecommendations(videoId = videoId, limit = 16)
                         }.getOrDefault(emptyList())
                         val raw = if (nextRecs.isNotEmpty()) {
                             nextRecs
                         } else {
                             runCatching {
-                                fetchRelatedViaNewPipe(videoId = videoId, limit = 10)
+                                fetchRelatedViaNewPipe(videoId = videoId, limit = 14)
                             }.getOrDefault(emptyList())
                         }
                         raw.map { rec ->
@@ -742,9 +750,10 @@ class YouTubeMusicClient internal constructor(
 
         val likedQueries = buildLikedRecommendationQueries(
             likedTracks = likedTracks,
-            preferredGenres = preferredGenres
+            preferredGenres = preferredGenres,
+            page = page
         )
-        val perQuery = ((limit / likedQueries.size.coerceAtLeast(1)) + 5).coerceIn(8, 16)
+        val perQuery = ((limit / likedQueries.size.coerceAtLeast(1)) + 6).coerceIn(10, 22)
         val searchBatches = coroutineScope {
             likedQueries.map { q ->
                 async {
@@ -784,6 +793,89 @@ class YouTubeMusicClient internal constructor(
         }
 
         prioritized.take(limit)
+    }
+
+    suspend fun fetchPaginatedDiscoveryBatch(
+        page: Int,
+        moodPrompt: String? = null,
+        preferredGenres: List<String> = emptyList(),
+        likedTracks: List<Track> = emptyList(),
+        recentArtists: List<String> = emptyList(),
+        excludedIds: Set<String> = emptySet(),
+        targetCount: Int = 50
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val collected = LinkedHashMap<String, Track>()
+        val seenIds = HashSet(excludedIds)
+        val perCallLimit = maxOf(targetCount, 30)
+
+        coroutineScope {
+            val discoveryDeferred = async {
+                runCatching {
+                    fetchDiscoveryCatalog(
+                        moodPrompt = moodPrompt,
+                        preferredGenres = preferredGenres,
+                        recentArtists = recentArtists,
+                        limit = perCallLimit,
+                        page = page
+                    )
+                }.getOrDefault(emptyList())
+            }
+            val likedDeferred = async {
+                runCatching {
+                    fetchLikedBasedRecommendations(
+                        likedTracks = likedTracks,
+                        preferredGenres = preferredGenres,
+                        limit = perCallLimit,
+                        page = page
+                    )
+                }.getOrDefault(emptyList())
+            }
+            val radioFromRecentSeeds = async {
+                val ytSeeds = (likedTracks + emptyList())
+                    .mapNotNull { it.youtubeVideoId }
+                    .distinct()
+                val pickSeed = if (ytSeeds.isNotEmpty()) ytSeeds[page % ytSeeds.size] else null
+                if (pickSeed != null) {
+                    runCatching { queryWebRemixNextRecommendations(videoId = pickSeed, limit = 24) }
+                        .getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+
+            val mergedPool = likedDeferred.await() + discoveryDeferred.await() + radioFromRecentSeeds.await()
+            mergedPool.forEach { track ->
+                if (!isCompilationSpamTrack(track) && seenIds.add(track.id)) {
+                    collected[track.id] = track
+                }
+            }
+        }
+
+        // If overlap with excludedIds was high, run one secondary expanded query pass
+        if (collected.size < targetCount) {
+            val secondaryQueries = buildDiscoveryQueries(
+                moodPrompt = moodPrompt,
+                preferredGenres = preferredGenres,
+                recentArtists = recentArtists,
+                page = page + 3
+            )
+            val extraBatches = coroutineScope {
+                secondaryQueries.take(3).map { q ->
+                    async {
+                        runCatching {
+                            queryWebRemixSearch(query = q, params = SONGS_FILTER_PARAMS, limit = 20)
+                        }.getOrDefault(emptyList())
+                    }
+                }.awaitAll()
+            }
+            extraBatches.flatten().forEach { track ->
+                if (collected.size < targetCount && !isCompilationSpamTrack(track) && seenIds.add(track.id)) {
+                    collected[track.id] = track
+                }
+            }
+        }
+
+        collected.values.take(targetCount)
     }
 
     // Speculative background prewarming of search/feed catalogs intentionally removed:
@@ -2678,24 +2770,65 @@ class YouTubeMusicClient internal constructor(
             }
         }
 
+        private val DISCOVERY_PAGE_VARIATIONS = listOf(
+            "viral indie pop electronic tracks",
+            "melodic synthwave night drive songs",
+            "acoustic soul chill vibes songs",
+            "late night lo-fi rnb songs",
+            "alternative rock atmospheric hits",
+            "energetic dance house anthems",
+            "dream pop shoegaze gems",
+            "global acoustic indie hits"
+        )
+
         internal fun buildDiscoveryQueries(
             moodPrompt: String?,
             preferredGenres: List<String>,
-            recentArtists: List<String> = emptyList()
+            recentArtists: List<String> = emptyList(),
+            page: Int = 0
         ): List<String> {
             val prompt = moodPrompt?.trim()?.takeIf { it.isNotBlank() }
             if (prompt != null) {
-                return listOf("$prompt songs", "$prompt music hits")
+                return if (page == 0) {
+                    listOf("$prompt songs", "$prompt music hits")
+                } else {
+                    val modifiers = listOf("mix", "deep cuts", "vibes", "trending", "discover", "playlist songs")
+                    val m1 = modifiers[(page - 1) % modifiers.size]
+                    val m2 = modifiers[page % modifiers.size]
+                    listOf("$prompt $m1", "$prompt $m2", "similar to $prompt songs")
+                }
             }
-            val artistSeed = recentArtists.firstOrNull { it.isNotBlank() && !it.equals("YouTube Music", true) }
-            val topGenre = preferredGenres.firstOrNull { it.isNotBlank() }
+            if (page == 0) {
+                val artistSeed = recentArtists.firstOrNull { it.isNotBlank() && !it.equals("YouTube Music", true) }
+                val topGenre = preferredGenres.firstOrNull { it.isNotBlank() }
+                return buildList {
+                    if (artistSeed != null) add("$artistSeed top songs")
+                    if (topGenre != null && !topGenre.equals("Electronic", true)) add("top $topGenre hits songs")
+                    add("top trending global music hits")
+                    add("chill indie synthwave pop hits")
+                    add("arijit singh top hits")
+                }.distinct().take(3)
+            }
+
+            val cleanArtists = recentArtists.filter { it.isNotBlank() && !it.equals("YouTube Music", true) }
+            val cleanGenres = preferredGenres.filter { it.isNotBlank() }
+            val artistModifiers = listOf("essential songs", "best tracks", "deep cuts", "live acoustic", "popular singles")
+            val genreModifiers = listOf("top tracks", "new hits", "late night", "underrated gems", "essential")
+
             return buildList {
-                if (artistSeed != null) add("$artistSeed top songs")
-                if (topGenre != null && !topGenre.equals("Electronic", true)) add("top $topGenre hits songs")
-                add("top trending global music hits")
-                add("chill indie synthwave pop hits")
-                add("arijit singh top hits")
-            }.distinct().take(3)
+                if (cleanArtists.isNotEmpty()) {
+                    val artist = cleanArtists[page % cleanArtists.size]
+                    val mod = artistModifiers[page % artistModifiers.size]
+                    add("$artist $mod")
+                }
+                if (cleanGenres.isNotEmpty()) {
+                    val genre = cleanGenres[page % cleanGenres.size]
+                    val gMod = genreModifiers[(page + 1) % genreModifiers.size]
+                    add("$genre $gMod songs")
+                }
+                add(DISCOVERY_PAGE_VARIATIONS[(page - 1) % DISCOVERY_PAGE_VARIATIONS.size])
+                add(DISCOVERY_PAGE_VARIATIONS[(page + 2) % DISCOVERY_PAGE_VARIATIONS.size])
+            }.distinct().take(4)
         }
 
         private val LIKED_IGNORED_ARTISTS = setOf(
@@ -2815,46 +2948,67 @@ class YouTubeMusicClient internal constructor(
 
         internal fun buildLikedRecommendationQueries(
             likedTracks: List<Track>,
-            preferredGenres: List<String> = emptyList()
+            preferredGenres: List<String> = emptyList(),
+            page: Int = 0
         ): List<String> {
             val queries = mutableListOf<String>()
             val validArtists = extractLikedArtistSeeds(likedTracks)
+            val artistSuffixes = listOf("songs", "top tracks", "essential", "deep cuts", "feat", "acoustic")
+            val suffix = artistSuffixes[page % artistSuffixes.size]
 
             when {
                 validArtists.size == 1 -> {
                     val artist = validArtists.first()
-                    queries.add("$artist songs")
-                    queries.add("$artist hits")
+                    queries.add("$artist $suffix")
+                    queries.add(if (page == 0) "$artist hits" else "artists similar to $artist")
                 }
                 validArtists.size > 1 -> {
-                    validArtists.take(4).forEach { artist ->
-                        queries.add("$artist songs")
+                    val rotated = if (page == 0) {
+                        validArtists
+                    } else {
+                        val offset = (page * 2) % validArtists.size
+                        validArtists.drop(offset) + validArtists.take(offset)
+                    }
+                    rotated.take(4).forEach { artist ->
+                        queries.add("$artist $suffix")
                     }
                 }
             }
 
-            val seedTrack = likedTracks.firstOrNull { it.title.isNotBlank() && !isCompilationSpamTrack(it) }
+            val eligibleTracks = likedTracks.filter { it.title.isNotBlank() && !isCompilationSpamTrack(it) }
+            val seedTrack = if (eligibleTracks.isNotEmpty()) {
+                eligibleTracks[page % eligibleTracks.size]
+            } else null
             if (seedTrack != null && queries.size < 5) {
                 val primaryArtist = seedTrack.artist.split(ARTIST_SPLIT_REGEX).firstOrNull()?.trim()
                     ?.takeIf { it.isNotBlank() && it.lowercase() !in LIKED_IGNORED_ARTISTS }
-                val trackQuery = listOfNotNull(seedTrack.title.trim(), primaryArtist).joinToString(" ").trim()
+                val trackQuery = if (page == 0) {
+                    listOfNotNull(seedTrack.title.trim(), primaryArtist).joinToString(" ").trim()
+                } else {
+                    listOfNotNull("similar to", seedTrack.title.trim(), primaryArtist).joinToString(" ").trim()
+                }
                 if (trackQuery.isNotBlank()) {
                     queries.add(trackQuery)
                 }
             }
 
-            if (queries.size < 2) {
+            if (queries.size < 2 || page > 0) {
                 val likedGenres = (likedTracks.map { it.genre } + preferredGenres)
                     .map { it.trim() }
                     .filter { it.isNotBlank() && !it.equals("YouTube", true) && !it.equals("Imported", true) }
                     .distinct()
+                val genrePrefixes = listOf("best", "new", "essential", "underground", "trending")
+                val gPrefix = genrePrefixes[page % genrePrefixes.size]
                 likedGenres.take(2).forEach { genre ->
-                    queries.add("best $genre songs")
+                    queries.add("$gPrefix $genre songs")
                 }
             }
 
             if (queries.isEmpty()) {
-                queries.add("top trending global music hits")
+                queries.add(
+                    if (page == 0) "top trending global music hits"
+                    else DISCOVERY_PAGE_VARIATIONS[page % DISCOVERY_PAGE_VARIATIONS.size]
+                )
                 queries.add("popular pop chill hits")
             }
             return queries.distinct().take(5)

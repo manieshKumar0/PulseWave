@@ -11,8 +11,6 @@ import androidx.compose.ui.unit.LayoutDirection
 internal const val MOSAIC_REF_PANEL_LEFT = 9f
 internal const val MOSAIC_REF_PANEL_WIDTH = 445f
 internal const val MOSAIC_REF_HEIGHT = 1812f
-internal const val MOOD_STRIP_REF_TOP = 1818f
-internal const val MOOD_STRIP_REF_HEIGHT = 152f
 
 internal enum class MosaicTileKind {
     TRACK,

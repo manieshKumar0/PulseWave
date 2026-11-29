@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +38,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,29 +58,32 @@ import com.example.data.model.DiscoveryFeedBundle
 import com.example.data.model.RecommendedPick
 import com.example.data.model.Track
 import com.example.data.model.TrackSourceType
-import com.example.ui.components.DarkMoodMixesStrip
-import com.example.ui.components.MoodMixSpec
 import com.example.ui.components.MosaicTileSpecs
 import com.example.ui.components.MusicMosaicDarkSection
 import com.example.ui.components.ObsidianGlassCard
 import com.example.ui.components.PulseScreenHeader
-import com.example.ui.components.SwipeToDismissMusicCard
 import com.example.ui.components.TrackArtworkThumb
 import com.example.ui.components.TrackRowItem
+import com.example.domain.RecommendationEngine
 import com.example.ui.theme.MintElectric
 import com.example.ui.theme.UltravioletPulse
 import com.example.ui.viewmodel.UiState
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun ForYouScreen(
     discoveryState: UiState<DiscoveryFeedBundle>,
     activeTrackId: String?,
     isPlaying: Boolean,
-    activeMoodMix: String?,
     downloadProgress: Map<String, Float>,
     offlineMode: Boolean,
+    isLoadingMoreHero: Boolean = false,
+    hasMoreHeroPicks: Boolean = true,
+    onLoadMoreHeroPicks: () -> Unit = {},
+    isLoadingMoreDiscovery: Boolean = false,
+    hasMoreDiscovery: Boolean = true,
+    onLoadMoreDiscovery: () -> Unit = {},
     onRefreshWithMood: (String?) -> Unit,
-    onPlayMoodMix: (MoodMixSpec) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
     onDownloadClick: (Track) -> Unit,
@@ -82,7 +92,57 @@ fun ForYouScreen(
     onDismissDiscoveryTrack: (Track) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val verticalListState = rememberLazyListState()
+    val heroRowState = rememberLazyListState()
+    var visibleExploreLimit by remember { mutableIntStateOf(RecommendationEngine.DISCOVERY_PAGE_SIZE) }
+
+    val loadedExploreCount = (discoveryState as? UiState.Success)?.data?.explorePicks?.size ?: 0
+    val loadedHeroCount = (discoveryState as? UiState.Success)?.data?.heroPicks?.size ?: 0
+
+    LaunchedEffect(discoveryState) {
+        if (discoveryState is UiState.Loading) {
+            visibleExploreLimit = RecommendationEngine.DISCOVERY_PAGE_SIZE
+        }
+    }
+
+    LaunchedEffect(heroRowState, loadedHeroCount, isLoadingMoreHero, hasMoreHeroPicks) {
+        if (loadedHeroCount == 0) return@LaunchedEffect
+        snapshotFlow {
+            val info = heroRowState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to info.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisible, total) ->
+                if (total > 0 && lastVisible >= total - 3 && !isLoadingMoreHero && hasMoreHeroPicks) {
+                    onLoadMoreHeroPicks()
+                }
+            }
+    }
+
+    LaunchedEffect(verticalListState, loadedExploreCount, visibleExploreLimit, isLoadingMoreDiscovery, hasMoreDiscovery) {
+        if (loadedExploreCount == 0) return@LaunchedEffect
+        snapshotFlow {
+            val info = verticalListState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to info.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisible, total) ->
+                if (total > 0 && lastVisible >= total - 5) {
+                    if (visibleExploreLimit < loadedExploreCount) {
+                        visibleExploreLimit = (visibleExploreLimit + RecommendationEngine.DISCOVERY_PAGE_SIZE)
+                            .coerceAtMost(loadedExploreCount + RecommendationEngine.DISCOVERY_PAGE_SIZE)
+                    } else if (!isLoadingMoreDiscovery && hasMoreDiscovery) {
+                        visibleExploreLimit = loadedExploreCount + RecommendationEngine.DISCOVERY_PAGE_SIZE
+                        onLoadMoreDiscovery()
+                    }
+                }
+            }
+    }
+
     LazyColumn(
+        state = verticalListState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -242,19 +302,7 @@ fun ForYouScreen(
                                 tracks = mosaicTracks,
                                 activeTrackId = activeTrackId,
                                 isPlaying = isPlaying,
-                                activeMoodMix = activeMoodMix,
-                                onPlayTrack = { track -> onPlayTrack(track, mosaicQueue) },
-                                onPlayMoodMix = onPlayMoodMix,
-                                footerContent = { scaleDp, scalePx, isDarkTheme ->
-                                    DarkMoodMixesStrip(
-                                        scaleDp = scaleDp,
-                                        scalePx = scalePx,
-                                        isDarkTheme = isDarkTheme,
-                                        activeMoodName = activeMoodMix,
-                                        isPlaying = isPlaying,
-                                        onMixClick = onPlayMoodMix
-                                    )
-                                }
+                                onPlayTrack = { track -> onPlayTrack(track, mosaicQueue) }
                             )
                         }
                     }
@@ -270,6 +318,7 @@ fun ForYouScreen(
 
                     item {
                         LazyRow(
+                            state = heroRowState,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(bundle.heroPicks, key = { it.track.id }) { pick ->
@@ -281,23 +330,25 @@ fun ForYouScreen(
                                     onRecordDwell = { dwell -> onRecordDwell(pick.track, dwell) }
                                 )
                             }
+                            if (isLoadingMoreHero) {
+                                item(key = "hero_loading_more") {
+                                    HeroLoadingMoreCard()
+                                }
+                            }
                         }
                     }
 
                     if (bundle.explorePicks.isNotEmpty()) {
+                        val visibleExplore = bundle.explorePicks.take(visibleExploreLimit)
                         item {
                             Text("Deep Discovery Queue", style = MaterialTheme.typography.titleLarge)
                         }
-                        items(bundle.explorePicks, key = { "explore_${it.track.id}" }) { pick ->
-                            SwipeToDismissMusicCard(
-                                itemKey = "explore_${pick.track.id}",
-                                cornerRadius = 18.dp,
-                                dismissLabel = "Remove",
-                                onDismiss = { onDismissDiscoveryTrack(pick.track) },
+                        items(visibleExplore, key = { "explore_${it.track.id}" }) { pick ->
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .animateItem()
-                                    .testTag("discovery_swipe_${pick.track.id}")
+                                    .testTag("discovery_item_${pick.track.id}")
                             ) {
                                 TrackRowItem(
                                     track = pick.track,
@@ -310,9 +361,63 @@ fun ForYouScreen(
                                 )
                             }
                         }
+                        if (isLoadingMoreDiscovery || visibleExplore.size < bundle.explorePicks.size) {
+                            item(key = "discovery_loading_more") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 14.dp)
+                                        .testTag("discovery_loading_more_row"),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.2.dp
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = "Loading more personalized tracks...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HeroLoadingMoreCard() {
+    ObsidianGlassCard(
+        modifier = Modifier
+            .width(164.dp)
+            .height(260.dp)
+            .testTag("hero_loading_more_card"),
+        cornerRadius = 22.dp,
+        accentTint = UltravioletPulse
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(26.dp),
+                strokeWidth = 2.4.dp
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Loading picks...",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

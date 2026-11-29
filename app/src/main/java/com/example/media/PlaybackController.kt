@@ -1640,6 +1640,46 @@ class PlaybackController internal constructor(
         }
     }
 
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        runOnPlayerThread {
+            val currentState = _state.value
+            val currentQueue = currentState.queue
+            if (fromIndex !in currentQueue.indices || toIndex !in currentQueue.indices || fromIndex == toIndex) {
+                return@runOnPlayerThread
+            }
+
+            val updatedQueue = currentQueue.toMutableList()
+            val movedTrack = updatedQueue.removeAt(fromIndex)
+            updatedQueue.add(toIndex, movedTrack)
+
+            val oldCurrentIdx = currentState.currentIndex
+            val newCurrentIdx = when {
+                oldCurrentIdx !in currentQueue.indices ->
+                    updatedQueue.indexOfFirst { it.id == currentState.currentTrack?.id }
+                oldCurrentIdx == fromIndex -> toIndex
+                fromIndex < oldCurrentIdx && toIndex >= oldCurrentIdx -> oldCurrentIdx - 1
+                fromIndex > oldCurrentIdx && toIndex <= oldCurrentIdx -> oldCurrentIdx + 1
+                else -> oldCurrentIdx
+            }
+
+            val controller = mediaController
+            if (controller != null &&
+                controller.mediaItemCount == currentQueue.size &&
+                fromIndex in 0 until controller.mediaItemCount &&
+                toIndex in 0 until controller.mediaItemCount
+            ) {
+                controller.moveMediaItem(fromIndex, toIndex)
+            }
+
+            _state.update {
+                it.copy(
+                    queue = updatedQueue,
+                    currentIndex = newCurrentIdx
+                )
+            }
+        }
+    }
+
     fun toggleShuffle() {
         runOnPlayerThread {
             val controller = mediaController ?: return@runOnPlayerThread

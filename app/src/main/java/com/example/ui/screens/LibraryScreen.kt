@@ -76,10 +76,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -311,6 +314,22 @@ fun LibraryScreen(
         ) { pageFilter ->
             val filteredTracks = tracksByFilter[pageFilter].orEmpty()
             val listState = listStates.getValue(pageFilter)
+            var visibleTrackLimit by remember(pageFilter, searchQuery) { mutableIntStateOf(50) }
+
+            LaunchedEffect(listState, filteredTracks.size, visibleTrackLimit) {
+                if (filteredTracks.size <= visibleTrackLimit) return@LaunchedEffect
+                snapshotFlow {
+                    val info = listState.layoutInfo
+                    val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    lastVisible to info.totalItemsCount
+                }
+                    .distinctUntilChanged()
+                    .collect { (lastVisible, total) ->
+                        if (total > 0 && lastVisible >= total - 5 && visibleTrackLimit < filteredTracks.size) {
+                            visibleTrackLimit = (visibleTrackLimit + 50).coerceAtMost(filteredTracks.size)
+                        }
+                    }
+            }
 
             LazyColumn(
                 state = listState,
@@ -749,8 +768,9 @@ fun LibraryScreen(
                         }
                     }
                 }
+                val displayedTracks = filteredTracks.take(visibleTrackLimit)
                 items(
-                    items = filteredTracks,
+                    items = displayedTracks,
                     key = { it.id },
                     contentType = { "track_row" }
                 ) { track ->
@@ -763,6 +783,28 @@ fun LibraryScreen(
                         onDownloadClick = { onDownloadClick(track) },
                         onShareClick = { onShareClick(track) }
                     )
+                }
+                if (displayedTracks.size < filteredTracks.size) {
+                    item(key = "library_loading_more_${pageFilter.name}") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Loading more songs (${displayedTracks.size}/${filteredTracks.size})...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
         }

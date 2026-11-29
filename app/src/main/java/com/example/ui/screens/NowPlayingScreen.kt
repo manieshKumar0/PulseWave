@@ -21,6 +21,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
@@ -96,13 +98,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -132,7 +137,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import com.example.data.model.LyricLine
 import com.example.data.model.LyricNoteDoc
@@ -205,6 +212,7 @@ fun NowPlayingScreen(
     onAddLyricNote: (Track, Long, String) -> Unit,
     onPlayQueueTrack: (Track) -> Unit = {},
     onRemoveQueueTrack: (Int) -> Unit = {},
+    onMoveQueueTrack: (Int, Int) -> Unit = { _, _ -> },
     onStartSleepTimer: (Int) -> Unit = {},
     onCancelSleepTimer: () -> Unit = {},
     onToggleEqEnabled: (Boolean) -> Unit = {},
@@ -602,6 +610,7 @@ fun NowPlayingScreen(
                 onPlayQueueTrack(queuedTrack)
             },
             onRemoveTrack = onRemoveQueueTrack,
+            onMoveTrack = onMoveQueueTrack,
             onDismiss = { showQueueSheet = false }
         )
     }
@@ -1535,6 +1544,12 @@ private fun LyricCanvasTab(
     }
 }
 
+private data class QueueSheetEntry(
+    val originalIndex: Int,
+    val key: String,
+    val track: Track
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun UpNextQueueSheet(
@@ -1543,52 +1558,100 @@ private fun UpNextQueueSheet(
     glowPrimary: Color,
     onSelectTrack: (Track) -> Unit,
     onRemoveTrack: (Int) -> Unit,
+    onMoveTrack: (Int, Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val keyedQueue = remember(queue) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val queueListState = rememberLazyListState()
+    val haptics = LocalHapticFeedback.current
+    var visibleLimit by remember { mutableIntStateOf(50) }
+
+    val baseQueue = remember(queue, visibleLimit) {
+        val capped = queue.take(visibleLimit)
         val seenCounts = mutableMapOf<String, Int>()
-        queue.mapIndexed { idx, item ->
+        capped.mapIndexed { idx, item ->
             val occurrence = seenCounts[item.id] ?: 0
             seenCounts[item.id] = occurrence + 1
-            Triple(idx, "${item.id}_$occurrence", item)
+            QueueSheetEntry(
+                originalIndex = idx,
+                key = "${item.id}_$occurrence",
+                track = item
+            )
         }
     }
+
+    var draggingKey by remember { mutableStateOf<String?>(null) }
+    var draggingOffsetY by remember { mutableFloatStateOf(0f) }
+    var dragStartIndex by remember { mutableIntStateOf(-1) }
+    var workingQueue by remember { mutableStateOf(baseQueue) }
+
+    LaunchedEffect(baseQueue, draggingKey) {
+        if (draggingKey == null) {
+            workingQueue = baseQueue
+        }
+    }
+
+    val latestWorkingQueue by rememberUpdatedState(workingQueue)
+    val latestOnMoveTrack by rememberUpdatedState(onMoveTrack)
+
+    LaunchedEffect(queueListState, baseQueue.size, queue.size) {
+        if (baseQueue.size >= queue.size) return@LaunchedEffect
+        snapshotFlow {
+            val info = queueListState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to info.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisible, total) ->
+                if (total > 0 && lastVisible >= total - 4 && visibleLimit < queue.size) {
+                    visibleLimit = (visibleLimit + 50).coerceAtMost(queue.size)
+                }
+            }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(4.dp)
+                        .testTag("queue_sheet_drag_handle"),
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.White.copy(alpha = 0.88f)
+                ) {}
+            }
+        }
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .fillMaxSize()
+                .padding(horizontal = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "Up Next",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (queue.isEmpty()) {
-                            "0 tracks in queue"
-                        } else {
-                            "${queue.size} track${if (queue.size == 1) "" else "s"} in queue · Swipe to remove"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "Up Next",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("close_queue_sheet_button")
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close queue")
                 }
@@ -1603,27 +1666,57 @@ private fun UpNextQueueSheet(
                 )
             } else {
                 LazyColumn(
+                    state = queueListState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(340.dp),
-                    contentPadding = PaddingValues(bottom = 18.dp),
+                        .weight(1f),
+                    contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(keyedQueue, key = { it.second }) { (idx, itemKey, queued) ->
+                    items(workingQueue, key = { it.key }) { entry ->
+                        val queued = entry.track
                         val isActive = queued.id == activeTrackId
+                        val isDragging = draggingKey == entry.key
                         SwipeToDismissMusicCard(
-                            itemKey = itemKey,
+                            itemKey = entry.key,
+                            enabled = draggingKey == null,
                             cornerRadius = 14.dp,
                             dismissLabel = "Remove",
-                            onDismiss = { onRemoveTrack(idx) },
+                            onDismiss = {
+                                val currentIdx = latestWorkingQueue
+                                    .indexOfFirst { it.key == entry.key }
+                                    .takeIf { it >= 0 } ?: entry.originalIndex
+                                onRemoveTrack(currentIdx)
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateItem()
+                                .zIndex(if (isDragging) 1f else 0f)
+                                .graphicsLayer {
+                                    if (isDragging) {
+                                        translationY = draggingOffsetY
+                                        scaleX = 1.02f
+                                        scaleY = 1.02f
+                                    }
+                                }
+                                .animateItem(
+                                    placementSpec = if (isDragging) null else spring(
+                                        dampingRatio = 0.85f,
+                                        stiffness = 460f
+                                    )
+                                )
                                 .testTag("queue_item_swipe_${queued.id}")
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = if (isActive) glowPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f),
+                                shadowElevation = if (isDragging) 8.dp else 0.dp,
+                                border = if (isDragging) {
+                                    BorderStroke(1.dp, glowPrimary.copy(alpha = 0.6f))
+                                } else null,
+                                color = when {
+                                    isDragging -> MaterialTheme.colorScheme.surfaceVariant
+                                    isActive -> glowPrimary.copy(alpha = 0.16f)
+                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f)
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
@@ -1633,7 +1726,7 @@ private fun UpNextQueueSheet(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
@@ -1668,7 +1761,114 @@ private fun UpNextQueueSheet(
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("queue_drag_handle_${queued.id}")
+                                            .pointerInput(entry.key) {
+                                                detectDragGestures(
+                                                    onDragStart = {
+                                                        val startIdx = latestWorkingQueue.indexOfFirst { it.key == entry.key }
+                                                        if (startIdx >= 0) {
+                                                            draggingKey = entry.key
+                                                            dragStartIndex = startIdx
+                                                            draggingOffsetY = 0f
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        }
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        if (draggingKey != entry.key) return@detectDragGestures
+                                                        draggingOffsetY += dragAmount.y
+
+                                                        val list = latestWorkingQueue
+                                                        val currentIdx = list.indexOfFirst { it.key == entry.key }
+                                                        if (currentIdx < 0) return@detectDragGestures
+
+                                                        val visibleInfos = queueListState.layoutInfo.visibleItemsInfo
+                                                        val draggedInfo = visibleInfos.firstOrNull { it.key == entry.key }
+                                                            ?: return@detectDragGestures
+                                                        val draggedCenterY = draggedInfo.offset + draggingOffsetY + (draggedInfo.size / 2f)
+
+                                                        if (draggingOffsetY > 0f && currentIdx < list.lastIndex) {
+                                                            val nextKey = list[currentIdx + 1].key
+                                                            val nextInfo = visibleInfos.firstOrNull { it.key == nextKey }
+                                                            if (nextInfo != null && draggedCenterY > nextInfo.offset + (nextInfo.size / 2f)) {
+                                                                val mutable = list.toMutableList()
+                                                                val moved = mutable.removeAt(currentIdx)
+                                                                mutable.add(currentIdx + 1, moved)
+                                                                workingQueue = mutable
+                                                                draggingOffsetY -= (nextInfo.offset - draggedInfo.offset).toFloat()
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                        } else if (draggingOffsetY < 0f && currentIdx > 0) {
+                                                            val prevKey = list[currentIdx - 1].key
+                                                            val prevInfo = visibleInfos.firstOrNull { it.key == prevKey }
+                                                            if (prevInfo != null && draggedCenterY < prevInfo.offset + (prevInfo.size / 2f)) {
+                                                                val mutable = list.toMutableList()
+                                                                val moved = mutable.removeAt(currentIdx)
+                                                                mutable.add(currentIdx - 1, moved)
+                                                                workingQueue = mutable
+                                                                draggingOffsetY += (draggedInfo.offset - prevInfo.offset).toFloat()
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        val finalIdx = latestWorkingQueue.indexOfFirst { it.key == entry.key }
+                                                        val from = dragStartIndex
+                                                        draggingKey = null
+                                                        draggingOffsetY = 0f
+                                                        dragStartIndex = -1
+                                                        if (from >= 0 && finalIdx >= 0 && from != finalIdx) {
+                                                            latestOnMoveTrack(from, finalIdx)
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        val finalIdx = latestWorkingQueue.indexOfFirst { it.key == entry.key }
+                                                        val from = dragStartIndex
+                                                        draggingKey = null
+                                                        draggingOffsetY = 0f
+                                                        dragStartIndex = -1
+                                                        if (from >= 0 && finalIdx >= 0 && from != finalIdx) {
+                                                            latestOnMoveTrack(from, finalIdx)
+                                                        }
+                                                    }
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DragHandle,
+                                            contentDescription = "Reorder ${queued.title} in queue",
+                                            tint = if (isDragging) glowPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
+                            }
+                        }
+                    }
+                    if (baseQueue.size < queue.size) {
+                        item(key = "up_next_loading_more") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp)
+                                    .testTag("queue_loading_more_row"),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Loading more songs (${baseQueue.size}/${queue.size})...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }

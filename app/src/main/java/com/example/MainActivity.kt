@@ -147,8 +147,6 @@ private data class MainTabSpec(
 )
 
 private data class SettingsPlaybackSnapshot(
-    val sleepTimerRemainingMs: Long?,
-    val sleepTimerTotalMs: Long?,
     val eqEnabled: Boolean,
     val activeSoundscape: SoundscapePreset,
     val bandLevels: List<Int>,
@@ -297,8 +295,6 @@ private fun AuthenticatedPulseApp(
     val settingsPlayback by remember(pulseViewModel) {
         pulseViewModel.playbackState.map {
             SettingsPlaybackSnapshot(
-                sleepTimerRemainingMs = it.sleepTimerRemainingMs,
-                sleepTimerTotalMs = it.sleepTimerTotalMs,
                 eqEnabled = it.eqEnabled,
                 activeSoundscape = it.activeSoundscape,
                 bandLevels = it.bandLevels,
@@ -309,8 +305,6 @@ private fun AuthenticatedPulseApp(
     }.collectAsStateWithLifecycle(
         initialValue = with(pulseViewModel.playbackState.value) {
             SettingsPlaybackSnapshot(
-                sleepTimerRemainingMs = sleepTimerRemainingMs,
-                sleepTimerTotalMs = sleepTimerTotalMs,
                 eqEnabled = eqEnabled,
                 activeSoundscape = activeSoundscape,
                 bandLevels = bandLevels,
@@ -320,6 +314,10 @@ private fun AuthenticatedPulseApp(
         }
     )
     val discoveryState by pulseViewModel.discoveryState.collectAsStateWithLifecycle()
+    val isLoadingMoreHero by pulseViewModel.isLoadingMoreHero.collectAsStateWithLifecycle()
+    val hasMoreHeroPicks by pulseViewModel.hasMoreHeroPicks.collectAsStateWithLifecycle()
+    val isLoadingMoreDiscovery by pulseViewModel.isLoadingMoreDiscovery.collectAsStateWithLifecycle()
+    val hasMoreDiscovery by pulseViewModel.hasMoreDiscovery.collectAsStateWithLifecycle()
     val liveSonicDna by pulseViewModel.sonicDnaProfile.collectAsStateWithLifecycle()
     val libraryTracks by pulseViewModel.allLibraryTracks.collectAsStateWithLifecycle()
     val searchResults by pulseViewModel.searchResults.collectAsStateWithLifecycle()
@@ -334,7 +332,6 @@ private fun AuthenticatedPulseApp(
     val albumAccent by pulseViewModel.albumAccent.collectAsStateWithLifecycle()
     val offlineCacheSummary by pulseViewModel.offlineCacheSummary.collectAsStateWithLifecycle()
     val statusMessage by pulseViewModel.statusMessage.collectAsStateWithLifecycle()
-    val activeMoodMix by pulseViewModel.activeMoodMix.collectAsStateWithLifecycle()
 
     val guestProfile = remember {
         UserProfile(
@@ -706,17 +703,15 @@ private fun AuthenticatedPulseApp(
                                                 discoveryState = discoveryState,
                                                 activeTrackId = activeTrack?.id,
                                                 isPlaying = isPlaying,
-                                                activeMoodMix = activeMoodMix,
                                                 downloadProgress = downloadProgress,
                                                 offlineMode = settings.offlineMode,
+                                                isLoadingMoreHero = isLoadingMoreHero,
+                                                hasMoreHeroPicks = hasMoreHeroPicks,
+                                                onLoadMoreHeroPicks = { pulseViewModel.loadMoreHeroPicks() },
+                                                isLoadingMoreDiscovery = isLoadingMoreDiscovery,
+                                                hasMoreDiscovery = hasMoreDiscovery,
+                                                onLoadMoreDiscovery = { pulseViewModel.loadMoreDiscoveryTracks() },
                                                 onRefreshWithMood = { mood -> pulseViewModel.refreshCatalogAndRecommendations(mood) },
-                                                onPlayMoodMix = { mix ->
-                                                    pulseViewModel.playMoodMix(
-                                                        moodTitle = mix.name,
-                                                        searchQuery = mix.searchQuery,
-                                                        toggleIfSame = true
-                                                    )
-                                                },
                                                 onPlayTrack = { track, queue ->
                                                     pulseViewModel.playTrack(track, queue)
                                                     socialViewModel?.syncTrackBookmark(track, track.isLiked)
@@ -847,8 +842,6 @@ private fun AuthenticatedPulseApp(
                                                     settings = settings,
                                                     tracks = libraryTracks,
                                                     syncedCount = syncedCount,
-                                                    sleepTimerRemainingMs = settingsPlayback.sleepTimerRemainingMs,
-                                                    sleepTimerTotalMs = settingsPlayback.sleepTimerTotalMs,
                                                     eqEnabled = settingsPlayback.eqEnabled,
                                                     activeEqPreset = settingsPlayback.activeSoundscape,
                                                     eqBandLevels = settingsPlayback.bandLevels,
@@ -862,17 +855,12 @@ private fun AuthenticatedPulseApp(
                                                     onRequireSignIn = { feature -> pendingSignInFeature = feature },
                                                     onToggleOfflineMode = { pulseViewModel.setOfflineMode(it) },
                                                     onToggleHighResStreaming = { pulseViewModel.setHighResStreaming(it) },
-                                                    onCrossfadeSecondsChange = { pulseViewModel.setCrossfadeSeconds(it) },
-                                                    onToggleSmartFadeOut = { pulseViewModel.setSmartFadeOut(it) },
                                                     onToggleEqEnabled = { pulseViewModel.setEqualizerEnabled(it) },
                                                     onSelectEqPreset = { pulseViewModel.applySoundscapePreset(it) },
                                                     onUpdateEqBand = { idx, mb -> pulseViewModel.updateEqualizerBand(idx, mb) },
                                                     onUpdateEqBassBoost = { pulseViewModel.updateBassBoost(it) },
                                                     onUpdateEqReverb = { pulseViewModel.updateReverbPreset(it) },
                                                     onResetEqualizer = { pulseViewModel.resetEqualizer() },
-                                                    onStartSleepTimer = { pulseViewModel.startSleepTimer(it) },
-                                                    onExtendSleepTimer = { pulseViewModel.extendSleepTimer(it) },
-                                                    onCancelSleepTimer = { pulseViewModel.cancelSleepTimer() },
                                                     onSelectThemeMode = { pulseViewModel.setThemeMode(it) },
                                                     onToggleDynamicGlow = { pulseViewModel.setDynamicAlbumGlow(it) },
                                                     onOpenVisualizerSettings = { navController.navigate(VisualizerStudioRoute) },
@@ -1049,6 +1037,9 @@ private fun AuthenticatedPulseApp(
                     },
                     onRemoveQueueTrack = { idx ->
                         pulseViewModel.playbackController.removeFromQueue(idx)
+                    },
+                    onMoveQueueTrack = { fromIdx, toIdx ->
+                        pulseViewModel.playbackController.moveQueueItem(fromIdx, toIdx)
                     },
                     onStartSleepTimer = { mins -> pulseViewModel.startSleepTimer(mins) },
                     onCancelSleepTimer = { pulseViewModel.cancelSleepTimer() },

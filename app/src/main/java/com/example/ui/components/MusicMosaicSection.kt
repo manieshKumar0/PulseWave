@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -62,14 +61,9 @@ fun MusicMosaicDarkSection(
     tracks: List<Track>,
     activeTrackId: String?,
     isPlaying: Boolean,
-    activeMoodMix: String?,
     onPlayTrack: (Track) -> Unit,
-    onPlayMoodMix: (MoodMixSpec) -> Unit,
-    modifier: Modifier = Modifier,
-    footerContent: (@Composable (scaleDp: Float, scalePx: Float, isDarkTheme: Boolean) -> Unit)? = null
+    modifier: Modifier = Modifier
 ) {
-    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -124,15 +118,6 @@ fun MusicMosaicDarkSection(
                         )
                     }
                 }
-            }
-        }
-
-        if (footerContent != null) {
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val density = LocalDensity.current
-                val scaleDp = (maxWidth.value / MOSAIC_REF_PANEL_WIDTH).coerceAtLeast(0.4f)
-                val scalePx = (with(density) { maxWidth.toPx() } / MOSAIC_REF_PANEL_WIDTH).coerceAtLeast(0.4f)
-                footerContent(scaleDp, scalePx, isDarkTheme)
             }
         }
     }
