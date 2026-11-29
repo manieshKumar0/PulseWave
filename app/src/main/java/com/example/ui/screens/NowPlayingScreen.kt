@@ -1694,28 +1694,22 @@ private fun UpNextQueueSheet(
                                 .graphicsLayer {
                                     if (isDragging) {
                                         translationY = draggingOffsetY
-                                        scaleX = 1.02f
-                                        scaleY = 1.02f
                                     }
                                 }
                                 .animateItem(
                                     placementSpec = if (isDragging) null else spring(
-                                        dampingRatio = 0.85f,
-                                        stiffness = 460f
+                                        dampingRatio = 0.9f,
+                                        stiffness = 950f
                                     )
                                 )
                                 .testTag("queue_item_swipe_${queued.id}")
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                shadowElevation = if (isDragging) 8.dp else 0.dp,
-                                border = if (isDragging) {
-                                    BorderStroke(1.dp, glowPrimary.copy(alpha = 0.6f))
-                                } else null,
-                                color = when {
-                                    isDragging -> MaterialTheme.colorScheme.surfaceVariant
-                                    isActive -> glowPrimary.copy(alpha = 0.16f)
-                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f)
+                                color = if (isActive) {
+                                    glowPrimary.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f)
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
