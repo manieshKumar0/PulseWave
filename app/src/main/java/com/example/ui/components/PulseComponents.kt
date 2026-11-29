@@ -940,13 +940,6 @@ fun SwipeToDismissMusicCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    if (!enabled) {
-        Box(modifier = modifier) {
-            content()
-        }
-        return
-    }
-
     val haptics = LocalHapticFeedback.current
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
@@ -954,7 +947,7 @@ fun SwipeToDismissMusicCard(
         var dismissTriggered by remember { mutableStateOf(false) }
         val dismissState = rememberSwipeToDismissBoxState(
             confirmValueChange = { value ->
-                if ((value == SwipeToDismissBoxValue.StartToEnd ||
+                if (enabled && (value == SwipeToDismissBoxValue.StartToEnd ||
                         value == SwipeToDismissBoxValue.EndToStart) && !dismissTriggered
                 ) {
                     dismissTriggered = true
@@ -979,8 +972,9 @@ fun SwipeToDismissMusicCard(
         SwipeToDismissBox(
             state = dismissState,
             modifier = modifier.clip(RoundedCornerShape(cornerRadius)),
-            enableDismissFromStartToEnd = true,
-            enableDismissFromEndToStart = true,
+            enableDismissFromStartToEnd = enabled,
+            enableDismissFromEndToStart = enabled,
+            gesturesEnabled = enabled,
             backgroundContent = {
                 val direction = dismissState.dismissDirection
                 val isActiveSwipe = dismissState.targetValue != SwipeToDismissBoxValue.Settled ||

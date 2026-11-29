@@ -21,9 +21,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -108,9 +112,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -118,11 +124,13 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -140,6 +148,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.example.data.model.LyricLine
 import com.example.data.model.LyricNoteDoc
@@ -1564,6 +1573,7 @@ private fun UpNextQueueSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val queueListState = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
     var visibleLimit by remember { mutableIntStateOf(50) }
 
     val baseQueue = remember(queue, visibleLimit) {
@@ -1583,6 +1593,7 @@ private fun UpNextQueueSheet(
     var draggingKey by remember { mutableStateOf<String?>(null) }
     var draggingOffsetY by remember { mutableFloatStateOf(0f) }
     var dragStartIndex by remember { mutableIntStateOf(-1) }
+    var dragDirection by remember { mutableIntStateOf(0) }
     var workingQueue by remember { mutableStateOf(baseQueue) }
 
     LaunchedEffect(baseQueue, draggingKey) {
@@ -1593,6 +1604,134 @@ private fun UpNextQueueSheet(
 
     val latestWorkingQueue by rememberUpdatedState(workingQueue)
     val latestOnMoveTrack by rememberUpdatedState(onMoveTrack)
+
+    fun clampDragOffset(entryKey: String) {
+        val list = latestWorkingQueue
+        val currentIdx = list.indexOfFirst { it.key == entryKey }
+        if (currentIdx < 0) return
+
+        val layoutInfo = queueListState.layoutInfo
+        val visibleInfos = layoutInfo.visibleItemsInfo
+        val draggedInfo = visibleInfos.firstOrNull { it.key == entryKey } ?: return
+        if (draggedInfo.index != currentIdx) return
+
+        val queueVisibleInfos = visibleInfos.filter { it.index in list.indices }
+        val firstVisible = queueVisibleInfos.firstOrNull() ?: return
+        val lastVisible = queueVisibleInfos.lastOrNull() ?: return
+
+        val minTop = if (!queueListState.canScrollBackward) {
+            firstVisible.offset.toFloat()
+        } else {
+            layoutInfo.viewportStartOffset.toFloat()
+        }
+        val maxBottom = if (!queueListState.canScrollForward) {
+            (lastVisible.offset + lastVisible.size).toFloat()
+        } else {
+            layoutInfo.viewportEndOffset.toFloat()
+        }
+        val maxTop = (maxBottom - draggedInfo.size).coerceAtLeast(minTop)
+        val clampedTop = (draggedInfo.offset + draggingOffsetY).coerceIn(minTop, maxTop)
+        draggingOffsetY = clampedTop - draggedInfo.offset
+    }
+
+    fun trySwapDraggedItem(entryKey: String): Boolean {
+        val list = latestWorkingQueue
+        val currentIdx = list.indexOfFirst { it.key == entryKey }
+        if (currentIdx < 0) return false
+
+        val visibleInfos = queueListState.layoutInfo.visibleItemsInfo
+        val draggedInfo = visibleInfos.firstOrNull { it.key == entryKey } ?: return false
+        // Wait until LazyColumn finishes laying out any previous swap
+        if (draggedInfo.index != currentIdx) return false
+
+        val draggedTop = draggedInfo.offset + draggingOffsetY
+        val draggedBottom = draggedTop + draggedInfo.size
+
+        if (draggingOffsetY > 0f && currentIdx < list.lastIndex) {
+            val nextKey = list[currentIdx + 1].key
+            val nextInfo = visibleInfos.firstOrNull { it.key == nextKey }
+            if (nextInfo != null &&
+                nextInfo.index == currentIdx + 1 &&
+                draggedBottom > nextInfo.offset + (nextInfo.size * 0.5f)
+            ) {
+                val mutable = list.toMutableList()
+                val moved = mutable.removeAt(currentIdx)
+                mutable.add(currentIdx + 1, moved)
+                workingQueue = mutable
+                queueListState.requestScrollToItem(
+                    index = queueListState.firstVisibleItemIndex,
+                    scrollOffset = queueListState.firstVisibleItemScrollOffset
+                )
+                draggingOffsetY -= (nextInfo.offset - draggedInfo.offset).toFloat()
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                return true
+            }
+        } else if (draggingOffsetY < 0f && currentIdx > 0) {
+            val prevKey = list[currentIdx - 1].key
+            val prevInfo = visibleInfos.firstOrNull { it.key == prevKey }
+            if (prevInfo != null &&
+                prevInfo.index == currentIdx - 1 &&
+                draggedTop < prevInfo.offset + (prevInfo.size * 0.5f)
+            ) {
+                val mutable = list.toMutableList()
+                val moved = mutable.removeAt(currentIdx)
+                mutable.add(currentIdx - 1, moved)
+                workingQueue = mutable
+                queueListState.requestScrollToItem(
+                    index = queueListState.firstVisibleItemIndex,
+                    scrollOffset = queueListState.firstVisibleItemScrollOffset
+                )
+                draggingOffsetY += (draggedInfo.offset - prevInfo.offset).toFloat()
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                return true
+            }
+        }
+        return false
+    }
+
+    LaunchedEffect(draggingKey) {
+        val activeKey = draggingKey ?: return@LaunchedEffect
+        val edgeZonePx = with(density) { 64.dp.toPx() }
+        val maxSpeedPxPerSec = with(density) { 680.dp.toPx() }
+        var lastFrameNanos = withFrameNanos { it }
+        while (isActive && draggingKey == activeKey) {
+            val frameNanos = withFrameNanos { it }
+            val dt = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            lastFrameNanos = frameNanos
+
+            val list = latestWorkingQueue
+            val currentIdx = list.indexOfFirst { it.key == activeKey }
+            val layoutInfo = queueListState.layoutInfo
+            val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey }
+            if (draggedInfo != null && currentIdx >= 0 && draggedInfo.index == currentIdx && dt > 0f) {
+                val visualTop = draggedInfo.offset + draggingOffsetY
+                val visualBottom = visualTop + draggedInfo.size
+                val topThreshold = layoutInfo.viewportStartOffset + edgeZonePx
+                val bottomThreshold = layoutInfo.viewportEndOffset - edgeZonePx
+
+                val scrollDelta = when {
+                    dragDirection < 0 && visualTop < topThreshold && queueListState.canScrollBackward -> {
+                        val intensity = ((topThreshold - visualTop) / edgeZonePx).coerceIn(0.25f, 1f)
+                        -maxSpeedPxPerSec * dt * intensity
+                    }
+                    dragDirection > 0 && visualBottom > bottomThreshold && queueListState.canScrollForward -> {
+                        val intensity = ((visualBottom - bottomThreshold) / edgeZonePx).coerceIn(0.25f, 1f)
+                        maxSpeedPxPerSec * dt * intensity
+                    }
+                    else -> 0f
+                }
+
+                if (scrollDelta != 0f) {
+                    val consumed = queueListState.scrollBy(scrollDelta)
+                    if (consumed != 0f) {
+                        draggingOffsetY += consumed
+                        clampDragOffset(activeKey)
+                    }
+                }
+                trySwapDraggedItem(activeKey)
+            }
+        }
+    }
 
     LaunchedEffect(queueListState, baseQueue.size, queue.size) {
         if (baseQueue.size >= queue.size) return@LaunchedEffect
@@ -1669,7 +1808,8 @@ private fun UpNextQueueSheet(
                     state = queueListState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .clipToBounds(),
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1698,19 +1838,21 @@ private fun UpNextQueueSheet(
                                 }
                                 .animateItem(
                                     placementSpec = if (isDragging) null else spring(
-                                        dampingRatio = 0.9f,
-                                        stiffness = 950f
+                                        dampingRatio = 1f,
+                                        stiffness = 1800f
                                     )
                                 )
                                 .testTag("queue_item_swipe_${queued.id}")
                         ) {
+                            val sheetSurface = MaterialTheme.colorScheme.surface
+                            val cardColor = if (isActive) {
+                                glowPrimary.copy(alpha = 0.16f).compositeOver(sheetSurface)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f).compositeOver(sheetSurface)
+                            }
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = if (isActive) {
-                                    glowPrimary.copy(alpha = 0.16f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f)
-                                },
+                                color = cardColor,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
@@ -1760,75 +1902,50 @@ private fun UpNextQueueSheet(
                                             .size(48.dp)
                                             .testTag("queue_drag_handle_${queued.id}")
                                             .pointerInput(entry.key) {
-                                                detectDragGestures(
-                                                    onDragStart = {
-                                                        val startIdx = latestWorkingQueue.indexOfFirst { it.key == entry.key }
-                                                        if (startIdx >= 0) {
-                                                            draggingKey = entry.key
-                                                            dragStartIndex = startIdx
-                                                            draggingOffsetY = 0f
-                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        }
-                                                    },
-                                                    onDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        if (draggingKey != entry.key) return@detectDragGestures
-                                                        draggingOffsetY += dragAmount.y
+                                                awaitEachGesture {
+                                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                                    down.consume()
+                                                    val startIdx = latestWorkingQueue.indexOfFirst { it.key == entry.key }
+                                                    if (startIdx < 0) return@awaitEachGesture
 
-                                                        val list = latestWorkingQueue
-                                                        val currentIdx = list.indexOfFirst { it.key == entry.key }
-                                                        if (currentIdx < 0) return@detectDragGestures
+                                                    draggingKey = entry.key
+                                                    dragStartIndex = startIdx
+                                                    draggingOffsetY = 0f
+                                                    dragDirection = 0
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
 
-                                                        val visibleInfos = queueListState.layoutInfo.visibleItemsInfo
-                                                        val draggedInfo = visibleInfos.firstOrNull { it.key == entry.key }
-                                                            ?: return@detectDragGestures
-                                                        val draggedCenterY = draggedInfo.offset + draggingOffsetY + (draggedInfo.size / 2f)
-
-                                                        if (draggingOffsetY > 0f && currentIdx < list.lastIndex) {
-                                                            val nextKey = list[currentIdx + 1].key
-                                                            val nextInfo = visibleInfos.firstOrNull { it.key == nextKey }
-                                                            if (nextInfo != null && draggedCenterY > nextInfo.offset + (nextInfo.size / 2f)) {
-                                                                val mutable = list.toMutableList()
-                                                                val moved = mutable.removeAt(currentIdx)
-                                                                mutable.add(currentIdx + 1, moved)
-                                                                workingQueue = mutable
-                                                                draggingOffsetY -= (nextInfo.offset - draggedInfo.offset).toFloat()
-                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            }
-                                                        } else if (draggingOffsetY < 0f && currentIdx > 0) {
-                                                            val prevKey = list[currentIdx - 1].key
-                                                            val prevInfo = visibleInfos.firstOrNull { it.key == prevKey }
-                                                            if (prevInfo != null && draggedCenterY < prevInfo.offset + (prevInfo.size / 2f)) {
-                                                                val mutable = list.toMutableList()
-                                                                val moved = mutable.removeAt(currentIdx)
-                                                                mutable.add(currentIdx - 1, moved)
-                                                                workingQueue = mutable
-                                                                draggingOffsetY += (draggedInfo.offset - prevInfo.offset).toFloat()
-                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            }
-                                                        }
-                                                    },
-                                                    onDragEnd = {
+                                                    fun finishDrag() {
                                                         val finalIdx = latestWorkingQueue.indexOfFirst { it.key == entry.key }
                                                         val from = dragStartIndex
                                                         draggingKey = null
                                                         draggingOffsetY = 0f
                                                         dragStartIndex = -1
-                                                        if (from >= 0 && finalIdx >= 0 && from != finalIdx) {
-                                                            latestOnMoveTrack(from, finalIdx)
-                                                        }
-                                                    },
-                                                    onDragCancel = {
-                                                        val finalIdx = latestWorkingQueue.indexOfFirst { it.key == entry.key }
-                                                        val from = dragStartIndex
-                                                        draggingKey = null
-                                                        draggingOffsetY = 0f
-                                                        dragStartIndex = -1
+                                                        dragDirection = 0
                                                         if (from >= 0 && finalIdx >= 0 && from != finalIdx) {
                                                             latestOnMoveTrack(from, finalIdx)
                                                         }
                                                     }
-                                                )
+
+                                                    try {
+                                                        drag(down.id) { change ->
+                                                            val deltaY = change.positionChange().y
+                                                            change.consume()
+                                                            if (draggingKey != entry.key || deltaY == 0f) return@drag
+                                                            if (deltaY < -0.5f) {
+                                                                dragDirection = -1
+                                                            } else if (deltaY > 0.5f) {
+                                                                dragDirection = 1
+                                                            }
+                                                            draggingOffsetY += deltaY
+                                                            clampDragOffset(entry.key)
+                                                            trySwapDraggedItem(entry.key)
+                                                        }
+                                                    } finally {
+                                                        if (draggingKey == entry.key) {
+                                                            finishDrag()
+                                                        }
+                                                    }
+                                                }
                                             },
                                         contentAlignment = Alignment.Center
                                     ) {
