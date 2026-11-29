@@ -11,10 +11,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,10 +29,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -58,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,12 +76,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
@@ -134,7 +155,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Serializable data object HomeTabsRoute
 @Serializable data class PulseRoomRoute(val roomId: String)
@@ -481,6 +505,15 @@ private fun AuthenticatedPulseApp(
         albumAccentOverride = albumAccent
     ) {
         val glowColor = albumAccent ?: MaterialTheme.colorScheme.primary
+        val density = LocalDensity.current
+        var rootWidthPx by remember { mutableFloatStateOf(0f) }
+        var rootHeightPx by remember { mutableFloatStateOf(0f) }
+        var rootCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        var miniSlotRect by remember { mutableStateOf<Rect?>(null) }
+        var miniMeasuredHeightPx by remember {
+            mutableIntStateOf(with(density) { 69.dp.roundToPx() })
+        }
+
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -492,6 +525,11 @@ private fun AuthenticatedPulseApp(
                         Modifier
                     }
                 )
+                .onGloballyPositioned { coords ->
+                    rootCoordinates = coords
+                    rootWidthPx = coords.size.width.toFloat()
+                    rootHeightPx = coords.size.height.toFloat()
+                }
         ) {
             val isExpandedScreen = maxWidth >= 840.dp
 
@@ -941,121 +979,331 @@ private fun AuthenticatedPulseApp(
                             }
                         }
 
-                        // Persistent MiniPlayer anchored cleanly above navigation bar (isolated from tab pager state)
-                        if (activeTrack != null && !showNowPlaying && !isOnSubRoute) {
-                            LiveMiniPlayerOverlay(
-                                playbackStateFlow = pulseViewModel.playbackState,
-                                onSkipPrevious = { pulseViewModel.playbackController.skipPrevious() },
-                                onTogglePlay = { pulseViewModel.playbackController.togglePlayPause() },
-                                onSkipNext = { pulseViewModel.playbackController.skipNext() },
-                                onOpenNowPlaying = { showNowPlaying = true },
+                        // Measurement anchor marking the exact MiniPlayer slot above the navigation bar
+                        if (activeTrack != null && !isOnSubRoute) {
+                            val anchorHeightDp = with(density) { miniMeasuredHeightPx.toDp() }
+                            Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .widthIn(max = 600.dp)
+                                    .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .height(anchorHeightDp)
+                                    .onGloballyPositioned { coords ->
+                                        val root = rootCoordinates
+                                        if (root != null && root.isAttached && coords.isAttached) {
+                                            miniSlotRect = root.localBoundingBoxOf(coords, clipBounds = false)
+                                        }
+                                    }
                             )
                         }
                     }
                 }
             }
 
-            if (showNowPlaying && activeTrack != null) {
-                val nowPlayingState by pulseViewModel.playbackState.collectAsStateWithLifecycle()
-                NowPlayingScreen(
-                    playbackState = nowPlayingState,
-                    parsedLyrics = parsedLyrics,
-                    isLoadingLyrics = isLoadingLyrics,
-                    aiTrackStory = aiTrackStory,
-                    lyricNotes = activeLyricNotes,
-                    albumAccent = albumAccent,
-                    dynamicGlowEnabled = settings.dynamicAlbumGlow,
-                    downloadProgress = downloadProgress[nowPlayingState.currentTrack?.id],
-                    visualizerStyleIndex = settings.visualizerStyleIndex,
-                    visualizerHeightDp = settings.visualizerHeightDp,
-                    visualizerVerticalPaddingDp = settings.visualizerVerticalPaddingDp,
-                    visualizerHorizontalPaddingDp = settings.visualizerHorizontalPaddingDp,
-                    visualizerParticleMotionScale = settings.visualizerParticleMotionScale,
-                    visualizerIntensityScale = settings.visualizerIntensityScale,
-                    activePulseRoom = joinedPulseRoom,
-                    currentUserId = uid,
-                    isSignedIn = isSignedIn,
-                    knownUsers = allUsers,
-                    defaultRoomName = defaultRoomName,
-                    onRequestSignIn = { feature -> pendingSignInFeature = feature },
-                    onConnectYouTube = { showYouTubeSignInDialog = true },
-                    onRetryPlayback = { pulseViewModel.playbackController.retryActiveTrack() },
-                    onOpenPulseRoom = { room ->
-                        showNowPlaying = false
-                        socialViewModel?.observePulseRoomSession(room.id)
-                        navController.navigate(PulseRoomRoute(room.id))
-                    },
-                    onClose = { showNowPlaying = false },
-                    onTogglePlayPause = { pulseViewModel.playbackController.togglePlayPause() },
-                    onSeekTo = { pulseViewModel.playbackController.seekTo(it) },
-                    onSkipNext = { pulseViewModel.playbackController.skipNext() },
-                    onSkipPrevious = { pulseViewModel.playbackController.skipPrevious() },
-                    onToggleShuffle = { pulseViewModel.playbackController.toggleShuffle() },
-                    onCycleRepeat = { pulseViewModel.playbackController.cycleRepeatMode() },
-                    onToggleLike = { track ->
-                        pulseViewModel.toggleLikeTrack(track)
-                        socialViewModel?.syncTrackBookmark(track, !track.isLiked)
-                    },
-                    onDownloadClick = { track ->
-                        if (track.isDownloaded) pulseViewModel.removeOfflineTrack(track)
-                        else pulseViewModel.downloadTrackOffline(track)
-                    },
-                    onShareClick = { track ->
-                        if (isSignedIn) shareTargetTrack = track
-                        else pendingSignInFeature = "sharing tracks"
-                    },
-                    onStartPulseRoom = { roomName, moodTag, track ->
-                        if (isSignedIn && socialViewModel != null) {
-                            showNowPlaying = false
-                            socialViewModel.createAndJoinPulseRoom(
-                                roomName = roomName,
-                                moodTag = moodTag,
-                                track = track,
-                                soundscapePreset = activeSoundscape.name
-                            ) { createdId ->
-                                navController.navigate(PulseRoomRoute(createdId))
-                            }
-                        } else {
-                            pendingSignInFeature = "PulseRooms co-listening"
-                        }
-                    },
-                    onRetryLyrics = { track, customTitle, customArtist ->
-                        pulseViewModel.refreshLyricsForTrack(track, customTitle, customArtist)
-                    },
-                    onGenerateAiStory = { pulseViewModel.generateAiVibeStory(it) },
-                    onAddLyricNote = { track, posMs, text ->
-                        if (isSignedIn && socialViewModel != null) {
-                            socialViewModel.addLyricNote(track.trackKey, posMs, text)
-                        } else {
-                            pendingSignInFeature = "shared lyric notes"
-                        }
-                    },
-                    onPlayQueueTrack = { selected ->
-                        pulseViewModel.playTrack(selected, nowPlayingState.queue.ifEmpty { listOf(selected) })
-                    },
-                    onRemoveQueueTrack = { idx ->
-                        pulseViewModel.playbackController.removeFromQueue(idx)
-                    },
-                    onMoveQueueTrack = { fromIdx, toIdx ->
-                        pulseViewModel.playbackController.moveQueueItem(fromIdx, toIdx)
-                    },
-                    onStartSleepTimer = { mins -> pulseViewModel.startSleepTimer(mins) },
-                    onCancelSleepTimer = { pulseViewModel.cancelSleepTimer() },
-                    onToggleEqEnabled = { pulseViewModel.setEqualizerEnabled(it) },
-                    onSelectEqPreset = { pulseViewModel.applySoundscapePreset(it) },
-                    onUpdateEqBand = { idx, mb -> pulseViewModel.updateEqualizerBand(idx, mb) },
-                    onUpdateEqBassBoost = { pulseViewModel.updateBassBoost(it) },
-                    onUpdateEqReverb = { pulseViewModel.updateReverbPreset(it) },
-                    onResetEqualizer = { pulseViewModel.resetEqualizer() },
-                    onOpenVisualizerSettings = {
-                        showNowPlaying = false
-                        navController.navigate(VisualizerStudioRoute)
+            // Unified shared-container morph connecting Fullscreen NowPlaying <-> Docked MiniPlayer
+            var backSwipeProgress by remember { mutableFloatStateOf(0f) }
+            var backSwipeEdge by remember { mutableIntStateOf(0) }
+            var isBackGestureActive by remember { mutableStateOf(false) }
+            val morphProgress = remember {
+                Animatable(if (showNowPlaying && activeTrack != null) 1f else 0f)
+            }
+
+            LaunchedEffect(showNowPlaying, activeTrack != null, isBackGestureActive, backSwipeProgress) {
+                if (activeTrack == null) {
+                    backSwipeProgress = 0f
+                    isBackGestureActive = false
+                    morphProgress.snapTo(0f)
+                } else if (showNowPlaying && isBackGestureActive) {
+                    val gestureTarget = (1f - backSwipeProgress * 0.44f).coerceIn(0.45f, 1f)
+                    morphProgress.snapTo(gestureTarget)
+                } else if (showNowPlaying) {
+                    backSwipeProgress = 0f
+                    morphProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.88f,
+                            stiffness = 360f,
+                            visibilityThreshold = 0.001f
+                        )
+                    )
+                } else {
+                    backSwipeProgress = 0f
+                    val remaining = morphProgress.value.coerceIn(0f, 1f)
+                    if (remaining > 0.001f) {
+                        val durationMs = (240 + (remaining * 190)).roundToInt()
+                        morphProgress.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(
+                                durationMillis = durationMs,
+                                easing = CubicBezierEasing(0.24f, 0.82f, 0.16f, 1f)
+                            )
+                        )
+                    } else {
+                        morphProgress.snapTo(0f)
                     }
-                )
+                }
+            }
+
+            if (activeTrack != null && rootWidthPx > 0f && rootHeightPx > 0f) {
+                val t = morphProgress.value.coerceIn(0f, 1f)
+                val shouldRenderUnifiedCard = showNowPlaying || t > 0.005f || !isOnSubRoute
+
+                if (shouldRenderUnifiedCard) {
+                    val fallbackWidth = (rootWidthPx - with(density) { 24.dp.toPx() })
+                        .coerceAtMost(with(density) { 600.dp.toPx() })
+                        .coerceAtLeast(1f)
+                    val fallbackHeight = miniMeasuredHeightPx.toFloat().coerceAtLeast(1f)
+                    val fallbackLeft = (rootWidthPx - fallbackWidth) / 2f
+                    val fallbackBottomReserve = if (isExpandedScreen) {
+                        with(density) { 10.dp.toPx() }
+                    } else {
+                        with(density) { 90.dp.toPx() }
+                    }
+                    val fallbackTop = (rootHeightPx - fallbackBottomReserve - fallbackHeight).coerceAtLeast(0f)
+                    val targetMiniRect = miniSlotRect ?: Rect(
+                        left = fallbackLeft,
+                        top = fallbackTop,
+                        right = fallbackLeft + fallbackWidth,
+                        bottom = fallbackTop + fallbackHeight
+                    )
+
+                    val cardLeft = targetMiniRect.left + (0f - targetMiniRect.left) * t
+                    val cardTop = targetMiniRect.top + (0f - targetMiniRect.top) * t
+                    val cardWidthPx = (targetMiniRect.width + (rootWidthPx - targetMiniRect.width) * t)
+                        .coerceAtLeast(1f)
+                    val cardHeightPx = (targetMiniRect.height + (rootHeightPx - targetMiniRect.height) * t)
+                        .coerceAtLeast(1f)
+                    val midCornerBoost = sin(t * PI).toFloat() * 14f
+                    val cardCornerDp = ((20f * (1f - t)) + midCornerBoost).dp
+                    val cardShape = RoundedCornerShape(cardCornerDp)
+                    val midFlightFactor = sin(t * PI).toFloat().coerceIn(0f, 1f)
+                    val tiltDeg = if (isBackGestureActive && showNowPlaying) {
+                        backSwipeProgress * if (backSwipeEdge == 0) 1.6f else -1.6f
+                    } else {
+                        0f
+                    }
+                    val subRouteFadeAlpha = if (isOnSubRoute && !showNowPlaying) t else 1f
+                    val isDocked = t <= 0.005f && !showNowPlaying
+
+                    // Non-blocking backdrop scrim that gradually reveals the underlying screen as the player shrinks
+                    if (t > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = (t * 0.48f * subRouteFadeAlpha).coerceIn(0f, 0.48f)))
+                        )
+                    }
+
+                    val cardWidthDp = with(density) { cardWidthPx.toDp() }
+                    val cardHeightDp = with(density) { cardHeightPx.toDp() }
+                    val cardBaseAlpha = ((t - 0.02f) / 0.16f).coerceIn(0f, 1f)
+                    val nowPlayingAlpha = ((t - 0.14f) / 0.38f).coerceIn(0f, 1f)
+                    val miniContentAlpha = (1f - ((t - 0.08f) / 0.34f).coerceIn(0f, 1f))
+                    val nowPlayingScale = 0.84f + (0.16f * t)
+
+                    val containerModifier = if (isDocked) {
+                        Modifier
+                            .offset { IntOffset(cardLeft.roundToInt(), cardTop.roundToInt()) }
+                            .width(cardWidthDp)
+                    } else {
+                        Modifier
+                            .offset { IntOffset(cardLeft.roundToInt(), cardTop.roundToInt()) }
+                            .size(width = cardWidthDp, height = cardHeightDp)
+                            .graphicsLayer {
+                                rotationZ = tiltDeg
+                                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                alpha = subRouteFadeAlpha
+                            }
+                            .shadow(
+                                elevation = (12f * midFlightFactor).dp,
+                                shape = cardShape,
+                                clip = false
+                            )
+                            .clip(cardShape)
+                            .then(
+                                if (midFlightFactor > 0.02f) {
+                                    Modifier.border(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f * midFlightFactor),
+                                        shape = cardShape
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    }
+
+                    Box(modifier = containerModifier) {
+                        if (cardBaseAlpha > 0f && !isDocked) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.background.copy(alpha = cardBaseAlpha))
+                            )
+                        }
+
+                        if (!isDocked && (nowPlayingAlpha > 0.01f || showNowPlaying)) {
+                            val nowPlayingState by pulseViewModel.playbackState.collectAsStateWithLifecycle()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .layout { measurable, _ ->
+                                        val fullW = rootWidthPx.roundToInt().coerceAtLeast(1)
+                                        val fullH = rootHeightPx.roundToInt().coerceAtLeast(1)
+                                        val placeable = measurable.measure(Constraints.fixed(fullW, fullH))
+                                        val boxW = cardWidthPx.roundToInt().coerceAtLeast(1)
+                                        val boxH = cardHeightPx.roundToInt().coerceAtLeast(1)
+                                        layout(boxW, boxH) {
+                                            val dx = ((boxW - fullW) / 2f).roundToInt()
+                                            val dy = ((boxH - fullH) * 0.22f).roundToInt()
+                                            placeable.placeWithLayer(dx, dy) {
+                                                scaleX = nowPlayingScale
+                                                scaleY = nowPlayingScale
+                                                transformOrigin = TransformOrigin(0.5f, 0.22f)
+                                                alpha = nowPlayingAlpha
+                                            }
+                                        }
+                                    }
+                            ) {
+                                NowPlayingScreen(
+                                    playbackState = nowPlayingState,
+                                    parsedLyrics = parsedLyrics,
+                                    isLoadingLyrics = isLoadingLyrics,
+                                    aiTrackStory = aiTrackStory,
+                                    lyricNotes = activeLyricNotes,
+                                    albumAccent = albumAccent,
+                                    dynamicGlowEnabled = settings.dynamicAlbumGlow,
+                                    downloadProgress = downloadProgress[nowPlayingState.currentTrack?.id],
+                                    visualizerStyleIndex = settings.visualizerStyleIndex,
+                                    visualizerHeightDp = settings.visualizerHeightDp,
+                                    visualizerVerticalPaddingDp = settings.visualizerVerticalPaddingDp,
+                                    visualizerHorizontalPaddingDp = settings.visualizerHorizontalPaddingDp,
+                                    visualizerParticleMotionScale = settings.visualizerParticleMotionScale,
+                                    visualizerIntensityScale = settings.visualizerIntensityScale,
+                                    activePulseRoom = joinedPulseRoom,
+                                    currentUserId = uid,
+                                    isSignedIn = isSignedIn,
+                                    knownUsers = allUsers,
+                                    defaultRoomName = defaultRoomName,
+                                    onPredictiveBackProgress = { progress, edge, active ->
+                                        backSwipeProgress = progress
+                                        backSwipeEdge = edge
+                                        isBackGestureActive = active
+                                    },
+                                    onRequestSignIn = { feature -> pendingSignInFeature = feature },
+                                    onConnectYouTube = { showYouTubeSignInDialog = true },
+                                    onRetryPlayback = { pulseViewModel.playbackController.retryActiveTrack() },
+                                    onOpenPulseRoom = { room ->
+                                        showNowPlaying = false
+                                        socialViewModel?.observePulseRoomSession(room.id)
+                                        navController.navigate(PulseRoomRoute(room.id))
+                                    },
+                                    onClose = { showNowPlaying = false },
+                                    onTogglePlayPause = { pulseViewModel.playbackController.togglePlayPause() },
+                                    onSeekTo = { pulseViewModel.playbackController.seekTo(it) },
+                                    onSkipNext = { pulseViewModel.playbackController.skipNext() },
+                                    onSkipPrevious = { pulseViewModel.playbackController.skipPrevious() },
+                                    onToggleShuffle = { pulseViewModel.playbackController.toggleShuffle() },
+                                    onCycleRepeat = { pulseViewModel.playbackController.cycleRepeatMode() },
+                                    onToggleLike = { track ->
+                                        pulseViewModel.toggleLikeTrack(track)
+                                        socialViewModel?.syncTrackBookmark(track, !track.isLiked)
+                                    },
+                                    onDownloadClick = { track ->
+                                        if (track.isDownloaded) pulseViewModel.removeOfflineTrack(track)
+                                        else pulseViewModel.downloadTrackOffline(track)
+                                    },
+                                    onShareClick = { track ->
+                                        if (isSignedIn) shareTargetTrack = track
+                                        else pendingSignInFeature = "sharing tracks"
+                                    },
+                                    onStartPulseRoom = { roomName, moodTag, track ->
+                                        if (isSignedIn && socialViewModel != null) {
+                                            showNowPlaying = false
+                                            socialViewModel.createAndJoinPulseRoom(
+                                                roomName = roomName,
+                                                moodTag = moodTag,
+                                                track = track,
+                                                soundscapePreset = activeSoundscape.name
+                                            ) { createdId ->
+                                                navController.navigate(PulseRoomRoute(createdId))
+                                            }
+                                        } else {
+                                            pendingSignInFeature = "PulseRooms co-listening"
+                                        }
+                                    },
+                                    onRetryLyrics = { track, customTitle, customArtist ->
+                                        pulseViewModel.refreshLyricsForTrack(track, customTitle, customArtist)
+                                    },
+                                    onGenerateAiStory = { pulseViewModel.generateAiVibeStory(it) },
+                                    onAddLyricNote = { track, posMs, text ->
+                                        if (isSignedIn && socialViewModel != null) {
+                                            socialViewModel.addLyricNote(track.trackKey, posMs, text)
+                                        } else {
+                                            pendingSignInFeature = "shared lyric notes"
+                                        }
+                                    },
+                                    onPlayQueueTrack = { selected ->
+                                        pulseViewModel.playTrack(selected, nowPlayingState.queue.ifEmpty { listOf(selected) })
+                                    },
+                                    onRemoveQueueTrack = { idx ->
+                                        pulseViewModel.playbackController.removeFromQueue(idx)
+                                    },
+                                    onMoveQueueTrack = { fromIdx, toIdx ->
+                                        pulseViewModel.playbackController.moveQueueItem(fromIdx, toIdx)
+                                    },
+                                    onStartSleepTimer = { mins -> pulseViewModel.startSleepTimer(mins) },
+                                    onCancelSleepTimer = { pulseViewModel.cancelSleepTimer() },
+                                    onToggleEqEnabled = { pulseViewModel.setEqualizerEnabled(it) },
+                                    onSelectEqPreset = { pulseViewModel.applySoundscapePreset(it) },
+                                    onUpdateEqBand = { idx, mb -> pulseViewModel.updateEqualizerBand(idx, mb) },
+                                    onUpdateEqBassBoost = { pulseViewModel.updateBassBoost(it) },
+                                    onUpdateEqReverb = { pulseViewModel.updateReverbPreset(it) },
+                                    onResetEqualizer = { pulseViewModel.resetEqualizer() },
+                                    onOpenVisualizerSettings = {
+                                        showNowPlaying = false
+                                        navController.navigate(VisualizerStudioRoute)
+                                    }
+                                )
+                            }
+
+                            // While collapsing, tapping anywhere on the shrinking card seamlessly re-expands it
+                            if (!showNowPlaying) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { showNowPlaying = true }
+                                )
+                            }
+                        }
+
+                        if (miniContentAlpha > 0.01f && (!isOnSubRoute || isDocked)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.Center)
+                                    .onSizeChanged { sz ->
+                                        if (sz.height > 0 && sz.height != miniMeasuredHeightPx) {
+                                            miniMeasuredHeightPx = sz.height
+                                        }
+                                    }
+                                    .graphicsLayer { alpha = miniContentAlpha }
+                            ) {
+                                LiveMiniPlayerOverlay(
+                                    playbackStateFlow = pulseViewModel.playbackState,
+                                    onSkipPrevious = { pulseViewModel.playbackController.skipPrevious() },
+                                    onTogglePlay = { pulseViewModel.playbackController.togglePlayPause() },
+                                    onSkipNext = { pulseViewModel.playbackController.skipNext() },
+                                    onOpenNowPlaying = { showNowPlaying = true }
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (isSignedIn && socialViewModel != null) {

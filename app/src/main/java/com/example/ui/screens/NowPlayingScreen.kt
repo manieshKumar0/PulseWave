@@ -1,12 +1,13 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -143,10 +144,12 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -201,6 +204,8 @@ fun NowPlayingScreen(
     isSignedIn: Boolean = true,
     knownUsers: List<UserProfile> = emptyList(),
     defaultRoomName: String = "My Listening Room",
+    containerCornerDp: Dp = 0.dp,
+    onPredictiveBackProgress: (progress: Float, edge: Int, isActive: Boolean) -> Unit = { _, _, _ -> },
     onRequestSignIn: (String) -> Unit = {},
     onConnectYouTube: () -> Unit = {},
     onRetryPlayback: () -> Unit = {},
@@ -232,10 +237,11 @@ fun NowPlayingScreen(
     onResetEqualizer: () -> Unit = {},
     onOpenVisualizerSettings: () -> Unit = {}
 ) {
-    BackHandler(onBack = onClose)
-
     val track = playbackState.currentTrack ?: return
     val glowPrimary = albumAccent ?: MaterialTheme.colorScheme.primary
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val headerScope = rememberCoroutineScope()
     val visualizerStyle = VisualizerStyle.fromIndex(visualizerStyleIndex)
     val visualizerConfig = remember(
         visualizerStyle,
@@ -257,9 +263,64 @@ fun NowPlayingScreen(
     var showEqualizerSheet by remember { mutableStateOf(false) }
     val studioTabs = listOf("Player", "Lyrics")
 
+    var backSwipeProgress by remember { mutableFloatStateOf(0f) }
+    var backSwipeEdge by remember { mutableIntStateOf(0) }
+
+    val chevronDipOffsetY = remember { Animatable(0f) }
+    val chevronPressScale = remember { Animatable(1f) }
+    val triggerMinimizeWithFeedback: () -> Unit = {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        headerScope.launch {
+            launch {
+                chevronPressScale.snapTo(0.80f)
+                chevronPressScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.48f, stiffness = 520f)
+                )
+            }
+            chevronDipOffsetY.snapTo(0f)
+            chevronDipOffsetY.animateTo(
+                targetValue = 9f,
+                animationSpec = spring(dampingRatio = 0.62f, stiffness = 700f)
+            )
+            chevronDipOffsetY.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 180)
+            )
+        }
+        onClose()
+    }
+
+    PredictiveBackHandler(
+        enabled = !showQueueSheet && !showSleepTimerSheet && !showEqualizerSheet && !showCreateRoomDialog && !showMoreMenu
+    ) { progressFlow ->
+        onPredictiveBackProgress(backSwipeProgress, backSwipeEdge, true)
+        try {
+            progressFlow.collect { backEvent ->
+                backSwipeProgress = backEvent.progress.coerceIn(0f, 1f)
+                backSwipeEdge = backEvent.swipeEdge
+                onPredictiveBackProgress(backSwipeProgress, backSwipeEdge, true)
+            }
+            onPredictiveBackProgress(backSwipeProgress, backSwipeEdge, false)
+            backSwipeProgress = 0f
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClose()
+        } catch (_: CancellationException) {
+            backSwipeProgress = 0f
+            onPredictiveBackProgress(0f, backSwipeEdge, false)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .then(
+                if (containerCornerDp > 0.dp) {
+                    Modifier.clip(RoundedCornerShape(containerCornerDp))
+                } else {
+                    Modifier
+                }
+            )
             .background(MaterialTheme.colorScheme.background)
             .then(
                 if (dynamicGlowEnabled) {
@@ -299,10 +360,15 @@ fun NowPlayingScreen(
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
             IconButton(
-                onClick = onClose,
+                onClick = triggerMinimizeWithFeedback,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .minimumInteractiveComponentSize()
+                    .graphicsLayer {
+                        scaleX = chevronPressScale.value
+                        scaleY = chevronPressScale.value
+                        translationY = chevronDipOffsetY.value * density.density
+                    }
                     .testTag("collapse_now_playing")
             ) {
                 Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Collapse player")
