@@ -85,6 +85,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import androidx.media3.common.Player
 import com.example.data.firebase.SocialRepository
 import com.example.data.firebase.authStateFlow
 import com.example.data.firebase.configureAppCheck
@@ -944,6 +945,7 @@ private fun AuthenticatedPulseApp(
                         if (activeTrack != null && !showNowPlaying && !isOnSubRoute) {
                             LiveMiniPlayerOverlay(
                                 playbackStateFlow = pulseViewModel.playbackState,
+                                onSkipPrevious = { pulseViewModel.playbackController.skipPrevious() },
                                 onTogglePlay = { pulseViewModel.playbackController.togglePlayPause() },
                                 onSkipNext = { pulseViewModel.playbackController.skipNext() },
                                 onOpenNowPlaying = { showNowPlaying = true },
@@ -1115,6 +1117,7 @@ private fun AuthenticatedPulseApp(
 @Composable
 private fun LiveMiniPlayerOverlay(
     playbackStateFlow: StateFlow<PlaybackUiState>,
+    onSkipPrevious: () -> Unit,
     onTogglePlay: () -> Unit,
     onSkipNext: () -> Unit,
     onOpenNowPlaying: () -> Unit,
@@ -1122,11 +1125,20 @@ private fun LiveMiniPlayerOverlay(
 ) {
     val state by playbackStateFlow.collectAsStateWithLifecycle()
     val track = state.currentTrack ?: return
+    val resolvedIdx = state.currentIndex.takeIf { it in state.queue.indices }
+        ?: state.queue.indexOfFirst { it.id == track.id }
+    val hasPreviousTrack = state.queue.size > 1 && (
+        resolvedIdx > 0 ||
+            state.repeatMode == Player.REPEAT_MODE_ALL ||
+            state.shuffleEnabled
+        )
     MiniPlayerBar(
         track = track,
         isPlaying = state.isPlaying,
         positionMs = state.positionMs,
         durationMs = state.durationMs,
+        hasPrevious = hasPreviousTrack,
+        onSkipPrevious = onSkipPrevious,
         onTogglePlay = onTogglePlay,
         onSkipNext = onSkipNext,
         onOpenNowPlaying = onOpenNowPlaying,

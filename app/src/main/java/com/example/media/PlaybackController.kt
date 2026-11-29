@@ -390,7 +390,17 @@ class PlaybackController internal constructor(
                         trackPlayStartedMs = System.currentTimeMillis()
                         maxPositionReachedMs = 0L
                         seekBackCounter = 0
-                        triggerFadeInIfEnabled(controller)
+                        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                            reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                        ) {
+                            if (_state.value.smartFadeOutEnabled) {
+                                triggerResumeFadeIn(controller, forceFresh = true)
+                            } else {
+                                triggerFadeInIfEnabled(controller)
+                            }
+                        } else {
+                            triggerFadeInIfEnabled(controller)
+                        }
                         if (isRemoteYouTubeItem) {
                             if (itemUriScheme == Track.YOUTUBE_URI_SCHEME) {
                                 activeCorrelationId = "pb-${playbackAttemptSeq.incrementAndGet()}"
@@ -608,12 +618,17 @@ class PlaybackController internal constructor(
                 val fadingOut = isFadingOutToPause
                 val rawPlaying = !hasError && !resolving && controller?.isPlaying == true
                 val playing = rawPlaying && !fadingOut
+                var inEndFadeWindow = false
                 if (controller != null && !hasError && !resolving) {
                     val pos = controller.currentPosition.coerceAtLeast(0L)
                     if (pos > maxPositionReachedMs) maxPositionReachedMs = pos
                     if (pos > 1_200L) rapidAutoSkipCount = 0
                     val dur = controller.duration.takeIf { it > 0 }
                         ?: _state.value.currentTrack?.durationMs ?: 180_000L
+                    inEndFadeWindow = playing &&
+                        _state.value.smartFadeOutEnabled &&
+                        dur > 1_500L &&
+                        (dur - pos).coerceAtLeast(0L) <= SMART_PAUSE_FADE_OUT_MS + 150L
                     val audioFrame = if (playing) {
                         AudioSpectrumBus.sampleNow(isPlaying = true)
                     } else {
@@ -664,7 +679,7 @@ class PlaybackController internal constructor(
                     }
                 }
                 val stepDelay = when {
-                    playing && fadeInDurationMs > 0L -> 20L
+                    playing && (fadeInDurationMs > 0L || inEndFadeWindow) -> 16L
                     playing -> 50L
                     else -> 180L
                 }
@@ -685,9 +700,9 @@ class PlaybackController internal constructor(
         }
     }
 
-    private fun triggerResumeFadeIn(controller: Player) {
+    private fun triggerResumeFadeIn(controller: Player, forceFresh: Boolean = false) {
         val currentVol = controller.volume
-        if (currentVol in 0.05f..0.95f) {
+        if (!forceFresh && currentVol in 0.05f..0.95f) {
             val resumeFraction = (asin(currentVol.toDouble().coerceIn(0.05, 0.98)) / (Math.PI / 2.0)).toFloat()
             fadeInDurationMs = SMART_RESUME_FADE_IN_MS
             fadeInStartedAtMs = SystemClock.elapsedRealtime() - (resumeFraction * SMART_RESUME_FADE_IN_MS).toLong()
@@ -733,27 +748,23 @@ class PlaybackController internal constructor(
             1f
         }
 
-        val crossfadeTotalMs = _state.value.crossfadeSeconds * 1000L
+        val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
         val fadeOutFactor = if (
-            crossfadeTotalMs > 0L &&
-            durationMs > 5_000L &&
-            controller.hasNextMediaItem()
+            _state.value.smartFadeOutEnabled &&
+            durationMs > 1_500L &&
+            remainingMs <= SMART_PAUSE_FADE_OUT_MS
         ) {
-            val fadeOutWindowMs = (crossfadeTotalMs / 2L)
-                .coerceAtMost((durationMs * 0.35f).toLong().coerceAtLeast(500L))
-            val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
-            if (remainingMs <= fadeOutWindowMs) {
-                val tOut = (remainingMs.toFloat() / fadeOutWindowMs.toFloat()).coerceIn(0f, 1f)
-                sin(tOut * (Math.PI / 2.0)).toFloat().coerceAtLeast(0.04f)
-            } else {
-                1f
-            }
+            val tOut = (1f - (remainingMs.toFloat() / SMART_PAUSE_FADE_OUT_MS.toFloat())).coerceIn(0f, 1f)
+            val envelope = cos(tOut * (Math.PI / 2.0)).toFloat().coerceIn(0f, 1f)
+            envelope * envelope
         } else {
             1f
         }
 
-        val targetVolume = (minOf(fadeInFactor, fadeOutFactor) * sleepFadeFactor).coerceIn(0.04f, 1f)
-        if (kotlin.math.abs(controller.volume - targetVolume) > 0.01f) {
+        val targetVolume = (minOf(fadeInFactor, fadeOutFactor) * sleepFadeFactor).coerceIn(0f, 1f)
+        if (kotlin.math.abs(controller.volume - targetVolume) > 0.005f ||
+            (targetVolume == 0f && controller.volume != 0f)
+        ) {
             controller.volume = targetVolume
         }
     }

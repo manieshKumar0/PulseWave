@@ -89,6 +89,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -116,6 +118,8 @@ import com.example.ui.components.ObsidianGlassCard
 import com.example.ui.components.PulseScreenHeader
 import com.example.ui.components.SwipeToDismissMusicCard
 import com.example.ui.components.TrackRowItem
+import com.example.ui.theme.DarkSlateContainer
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.UltravioletPulse
 import com.example.ui.viewmodel.UiState
 
@@ -769,6 +773,7 @@ fun LibraryScreen(
                     }
                 }
                 val displayedTracks = filteredTracks.take(visibleTrackLimit)
+                val isDownloadedPage = pageFilter == LibraryFilter.DOWNLOADED
                 items(
                     items = displayedTracks,
                     key = { it.id },
@@ -778,6 +783,8 @@ fun LibraryScreen(
                         track = track,
                         isActive = activeTrack?.id == track.id,
                         downloadProgress = downloadProgress[track.id],
+                        showLikeButton = !isDownloadedPage,
+                        showDownloadButton = !isDownloadedPage,
                         onPlay = { onPlayTrack(track, filteredTracks) },
                         onToggleLike = { onToggleLike(track) },
                         onDownloadClick = { onDownloadClick(track) },
@@ -1018,16 +1025,24 @@ private fun LibrarySegmentedTabBar(
                 label = "library_tab_indicator_width"
             )
 
+            val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+            val activeTabFill = if (isDarkSurface) DarkSlateContainer else ObsidianSurface
+            val activeTabBorder = if (isDarkSurface) {
+                Color.White.copy(alpha = 0.16f)
+            } else {
+                Color.Black.copy(alpha = 0.14f)
+            }
+
             Box(
                 modifier = Modifier
                     .offset(x = indicatorOffset)
                     .width(indicatorWidth)
                     .height(44.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.secondaryContainer)
+                    .background(activeTabFill)
                     .border(
                         width = 1.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),
+                        color = activeTabBorder,
                         shape = RoundedCornerShape(18.dp)
                     )
             )
@@ -1040,7 +1055,7 @@ private fun LibrarySegmentedTabBar(
                     val isSelected = selectedFilter == filter
                     val labelColor by animateColorAsState(
                         targetValue = if (isSelected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
+                            Color.White
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },

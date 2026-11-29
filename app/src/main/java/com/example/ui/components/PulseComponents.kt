@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +52,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -314,6 +316,8 @@ fun MiniPlayerBar(
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
+    hasPrevious: Boolean = true,
+    onSkipPrevious: () -> Unit = {},
     onTogglePlay: () -> Unit,
     onSkipNext: () -> Unit,
     onOpenNowPlaying: () -> Unit,
@@ -333,7 +337,7 @@ fun MiniPlayerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TrackArtworkThumb(
@@ -342,7 +346,7 @@ fun MiniPlayerBar(
                     modifier = Modifier.size(46.dp),
                     cornerRadius = 12.dp
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
@@ -366,6 +370,23 @@ fun MiniPlayerBar(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+                IconButton(
+                    onClick = onSkipPrevious,
+                    enabled = hasPrevious,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("mini_player_previous")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous track",
+                        tint = if (hasPrevious) {
+                            LocalContentColor.current
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f)
+                        }
+                    )
                 }
                 IconButton(
                     onClick = onTogglePlay,
@@ -412,7 +433,9 @@ fun TrackRowItem(
     onToggleLike: () -> Unit,
     onDownloadClick: () -> Unit,
     onShareClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showLikeButton: Boolean = true,
+    showDownloadButton: Boolean = true
 ) {
     ObsidianGlassCard(
         modifier = modifier
@@ -490,33 +513,35 @@ fun TrackRowItem(
             }
 
             val haptics = LocalHapticFeedback.current
-            val likeScale by animateFloatAsState(
-                targetValue = if (track.isLiked) 1.15f else 1.0f,
-                animationSpec = spring(dampingRatio = 0.45f, stiffness = 500f),
-                label = "row_like_scale"
-            )
-
-            IconButton(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleLike()
-                },
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("track_like_${track.id}")
-            ) {
-                Icon(
-                    imageVector = if (track.isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = if (track.isLiked) "Unlike track" else "Like track",
-                    tint = if (track.isLiked) CoralWave else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = likeScale
-                        scaleY = likeScale
-                    }
+            if (showLikeButton) {
+                val likeScale by animateFloatAsState(
+                    targetValue = if (track.isLiked) 1.15f else 1.0f,
+                    animationSpec = spring(dampingRatio = 0.45f, stiffness = 500f),
+                    label = "row_like_scale"
                 )
+
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleLike()
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("track_like_${track.id}")
+                ) {
+                    Icon(
+                        imageVector = if (track.isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (track.isLiked) "Unlike track" else "Like track",
+                        tint = if (track.isLiked) CoralWave else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = likeScale
+                            scaleY = likeScale
+                        }
+                    )
+                }
             }
 
-            if (track.canDownloadOffline || track.isDownloaded) {
+            if (showDownloadButton && (track.canDownloadOffline || track.isDownloaded)) {
                 IconButton(
                     onClick = {
                         if (downloadProgress == null) {
