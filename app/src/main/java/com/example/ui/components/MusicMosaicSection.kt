@@ -1,7 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
@@ -22,6 +25,7 @@ import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -36,6 +40,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -45,6 +50,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.Track
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val MosaicPalmInk = Color(0xE61B1030)
@@ -152,12 +158,47 @@ private fun MosaicSongTile(
         )
     }
 
+    val context = LocalContext.current
+    val animatorScale = remember {
+        try {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            )
+        } catch (_: Exception) {
+            1f
+        }
+    }
+    val reduceMotion = animatorScale == 0f
+
+    val revealProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(spec.id) {
+        if (!reduceMotion) {
+            val staggerDelay = (slotIndex * 45L).coerceAtMost(380L)
+            delay(staggerDelay)
+            revealProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 380,
+                    easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                )
+            )
+        }
+    }
+
+    val entryAlpha = revealProgress.value
+    val entryScale = (0.97f + (0.03f * revealProgress.value)) * pressScale
+    val entryTranslationY = (14f * (1f - revealProgress.value)) * LocalDensity.current.density
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                scaleX = entryScale
+                scaleY = entryScale
+                translationY = entryTranslationY
+                alpha = entryAlpha
             }
             .clip(shape)
             .background(
