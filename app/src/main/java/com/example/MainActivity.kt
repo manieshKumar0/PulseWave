@@ -663,8 +663,18 @@ private fun AuthenticatedPulseApp(
                 bottomBar = {
                     if (!isExpandedScreen && !isOnSubRoute) {
                         NavigationBar(
-                            windowInsets = WindowInsets.navigationBars,
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                            windowInsets = WindowInsets(0, 0, 0, 0),
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+                            modifier = Modifier
+                                .border(
+                                    BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                                    ),
+                                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                                )
+                                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                                .padding(bottom = 4.dp)
                         ) {
                             tabItems.forEachIndexed { index, tab ->
                                 val selected = !isOnSubRoute && pagerState.targetPage == index
@@ -1031,12 +1041,12 @@ private fun AuthenticatedPulseApp(
                     backSwipeProgress = 0f
                     val remaining = morphProgress.value.coerceIn(0f, 1f)
                     if (remaining > 0.001f) {
-                        val durationMs = (240 + (remaining * 190)).roundToInt()
+                        val durationMs = (210 + (remaining * 165)).roundToInt()
                         morphProgress.animateTo(
                             targetValue = 0f,
                             animationSpec = tween(
                                 durationMillis = durationMs,
-                                easing = CubicBezierEasing(0.24f, 0.82f, 0.16f, 1f)
+                                easing = CubicBezierEasing(0.22f, 0.86f, 0.16f, 1f)
                             )
                         )
                     } else {
@@ -1086,20 +1096,11 @@ private fun AuthenticatedPulseApp(
                     val subRouteFadeAlpha = if (isOnSubRoute && !showNowPlaying) t else 1f
                     val isDocked = t <= 0.005f && !showNowPlaying
 
-                    // Non-blocking backdrop scrim that gradually reveals the underlying screen as the player shrinks
-                    if (t > 0.01f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = (t * 0.48f * subRouteFadeAlpha).coerceIn(0f, 0.48f)))
-                        )
-                    }
-
                     val cardWidthDp = with(density) { cardWidthPx.toDp() }
                     val cardHeightDp = with(density) { cardHeightPx.toDp() }
-                    val cardBaseAlpha = ((t - 0.02f) / 0.16f).coerceIn(0f, 1f)
-                    val nowPlayingAlpha = ((t - 0.14f) / 0.38f).coerceIn(0f, 1f)
-                    val miniContentAlpha = (1f - ((t - 0.08f) / 0.34f).coerceIn(0f, 1f))
+                    val cardBaseAlpha = ((t - 0.02f) / 0.12f).coerceIn(0f, 1f)
+                    val nowPlayingAlpha = ((t - 0.12f) / 0.34f).coerceIn(0f, 1f)
+                    val miniContentAlpha = (1f - ((t - 0.12f) / 0.30f).coerceIn(0f, 1f))
                     val nowPlayingScale = 0.84f + (0.16f * t)
 
                     val containerModifier = if (isDocked) {
@@ -1116,7 +1117,7 @@ private fun AuthenticatedPulseApp(
                                 alpha = subRouteFadeAlpha
                             }
                             .shadow(
-                                elevation = (12f * midFlightFactor).dp,
+                                elevation = (6f * midFlightFactor).dp,
                                 shape = cardShape,
                                 clip = false
                             )
@@ -1125,7 +1126,7 @@ private fun AuthenticatedPulseApp(
                                 if (midFlightFactor > 0.02f) {
                                     Modifier.border(
                                         width = 1.dp,
-                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f * midFlightFactor),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f * midFlightFactor),
                                         shape = cardShape
                                     )
                                 } else {
