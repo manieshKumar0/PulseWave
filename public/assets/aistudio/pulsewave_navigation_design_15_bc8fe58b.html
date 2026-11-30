@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PulseWave Navigation — Glass</title>
+<style>
+*{box-sizing:border-box}
+:root{--muted:#788092;--accent:#7650b8}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#25262a;font-family:Inter,system-ui,sans-serif;overflow:hidden}
+.backdrop{position:fixed;inset:0;background:radial-gradient(ellipse at 15% 30%,#ca4ad4 0%,transparent 35%),radial-gradient(ellipse at 82% 25%,#4e8fdb 0%,transparent 36%),radial-gradient(ellipse at 70% 80%,#e0b75d 0%,transparent 30%),radial-gradient(ellipse at 30% 85%,#71c4a8 0%,transparent 38%);filter:blur(35px);opacity:.8;transform:scale(1.15)}
+.nav{position:relative;z-index:1;background:rgba(255,255,255,.22);backdrop-filter:blur(26px) saturate(160%);-webkit-backdrop-filter:blur(26px) saturate(160%);border:1px solid rgba(255,255,255,.5);border-radius:36px;padding:8px;display:flex;align-items:center;gap:4px;width:min(590px,94vw);box-shadow:0 12px 32px rgba(0,0,0,.16),inset 0 1px 0 rgba(255,255,255,.32)}
+.item{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;padding:10px 4px;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;outline:none;position:relative;color:rgba(255,255,255,.95);transition:flex .58s cubic-bezier(.22,1,.36,1),transform .22s cubic-bezier(.2,.75,.3,1)}
+.item svg{width:24px;height:24px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round;transition:transform .42s cubic-bezier(.22,1,.36,1),stroke .25s ease,color .25s ease}
+.label{font-size:11px;white-space:nowrap;letter-spacing:.25px}
+.item.active{flex:1.55;background:rgba(231,216,255,.72);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.3);border-radius:28px;flex-direction:row;gap:8px;padding:12px;color:#6840a6}
+.item:not(.active) .label{display:none}
+.item:active{transform:scale(.97);outline:none;box-shadow:none}
+.item:focus,.item:focus-visible,.item:focus-within{outline:none;box-shadow:none;border-color:transparent}
+@keyframes bounce{0%{transform:scale(.88)}48%{transform:scale(1.1)}75%{transform:scale(.97)}100%{transform:scale(1)}}
+.active svg{animation:bounce .52s cubic-bezier(.22,1,.36,1)}
+@media(prefers-reduced-motion:reduce){.item,.item svg{transition:none!important}.active svg{animation:none!important}}\n</style></head><body><div class="backdrop"></div>
+<nav class="nav" aria-label="PulseWave navigation">
+<div class="item active" tabindex="0" role="button" data-i="0"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/><path d="M19 16l1 2.5 2.5 1-2.5 1L19 23l-1-2.5-2.5-1 2.5-1L19 16z"/></svg><span class="label">For You</span></div>
+<div class="item" tabindex="0" role="button" data-i="1"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 016.5 3H20v16H6.5A2.5 2.5 0 014 16.5z"/><path d="M4 6h16M8 9.5h8M8 12.5h5"/><path d="M15.5 15.5V11l3-1v4.5"/><circle cx="14.5" cy="16.5" r="1"/><circle cx="18.5" cy="15.5" r="1"/></svg><span class="label">Library</span></div>
+<div class="item" tabindex="0" role="button" data-i="2"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span class="label">Social</span></div>
+<div class="item" tabindex="0" role="button" data-i="3"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.8 1.8-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1 1.55V21h-2.55v-.11a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.88.34l-.06.06-1.8-1.8.06-.06A1.7 1.7 0 0 0 6.7 15a1.7 1.7 0 0 0-1.55-1H5v-2.55h.11a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.88l-.06-.06 1.8-1.8.06.06A1.7 1.7 0 0 0 9.99 5.4a1.7 1.7 0 0 0 1-1.55V3h2.55v.11a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.88-.34l.06-.06 1.8 1.8-.06.06a1.7 1.7 0 0 0-.34 1.88 1.7 1.7 0 0 0 1.55 1H21v2.55h-.11a1.7 1.7 0 0 0-1.55 1z"/></svg><span class="label">Settings</span></div>
+</nav>
+<script>document.querySelectorAll('.item').forEach(it=>{it.onclick=()=>document.querySelectorAll('.item').forEach(x=>x.classList.toggle('active',x===it));it.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();it.click()}}});</script></body></html>
