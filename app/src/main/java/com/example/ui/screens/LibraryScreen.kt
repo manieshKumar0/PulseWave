@@ -337,7 +337,7 @@ fun LibraryScreen(
 
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(top = 6.dp, bottom = 140.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {

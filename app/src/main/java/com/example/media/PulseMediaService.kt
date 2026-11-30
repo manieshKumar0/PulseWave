@@ -359,9 +359,36 @@ class PulseMediaService : MediaSessionService() {
         if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return
         releaseEffects()
         try {
-            equalizer = Equalizer(0, audioSessionId).apply { enabled = lastEqEnabled }
-            bassBoost = BassBoost(0, audioSessionId).apply { enabled = lastEqEnabled && lastBass > 0 }
-            presetReverb = PresetReverb(0, audioSessionId).apply { enabled = lastEqEnabled && lastReverb > 0 }
+            val supportedEffects = try {
+                android.media.audiofx.AudioEffect.queryEffects()
+            } catch (_: Exception) {
+                emptyArray()
+            }
+            val hasEqualizer = supportedEffects.any { it.type == android.media.audiofx.AudioEffect.EFFECT_TYPE_EQUALIZER }
+            val hasBassBoost = supportedEffects.any { it.type == android.media.audiofx.AudioEffect.EFFECT_TYPE_BASS_BOOST }
+            val hasReverb = supportedEffects.any { it.type == android.media.audiofx.AudioEffect.EFFECT_TYPE_PRESET_REVERB }
+
+            if (hasEqualizer) {
+                try {
+                    equalizer = Equalizer(0, audioSessionId).apply { enabled = lastEqEnabled }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Equalizer effect skipped: ${e.message}")
+                }
+            }
+            if (hasBassBoost) {
+                try {
+                    bassBoost = BassBoost(0, audioSessionId).apply { enabled = lastEqEnabled && lastBass > 0 }
+                } catch (e: Exception) {
+                    Log.w(TAG, "BassBoost effect skipped: ${e.message}")
+                }
+            }
+            if (hasReverb) {
+                try {
+                    presetReverb = PresetReverb(0, audioSessionId).apply { enabled = lastEqEnabled && lastReverb > 0 }
+                } catch (e: Exception) {
+                    Log.w(TAG, "PresetReverb effect skipped: ${e.message}")
+                }
+            }
             applyDspSettings(lastEqEnabled, lastBands, lastBass, lastReverb)
         } catch (e: Exception) {
             Log.w(TAG, "Hardware DSP audio effect attachment skipped: ${e.message}")

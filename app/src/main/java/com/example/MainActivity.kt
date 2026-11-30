@@ -54,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -79,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -664,16 +666,23 @@ private fun AuthenticatedPulseApp(
                     if (!isExpandedScreen && !isOnSubRoute) {
                         NavigationBar(
                             windowInsets = WindowInsets(0, 0, 0, 0),
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.38f),
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .border(
                                     BorderStroke(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                                        width = 1.dp,
+                                        brush = Brush.linearGradient(
+                                            colors = listOf(
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)
+                                            )
+                                        )
                                     ),
-                                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                                 )
-                                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                                 .padding(bottom = 4.dp)
                         ) {
                             tabItems.forEachIndexed { index, tab ->
@@ -683,6 +692,13 @@ private fun AuthenticatedPulseApp(
                                     onClick = { selectTab(index) },
                                     icon = { Icon(tab.icon, contentDescription = tab.label) },
                                     label = { Text(tab.label) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
                                     modifier = Modifier.testTag(tab.navTestTag)
                                 )
                             }
