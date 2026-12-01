@@ -113,6 +113,9 @@ class PulseViewModel(
     private val _discoveryState = MutableStateFlow<UiState<DiscoveryFeedBundle>>(UiState.Loading)
     val discoveryState: StateFlow<UiState<DiscoveryFeedBundle>> = _discoveryState.asStateFlow()
 
+    private val _isRefreshingDiscovery = MutableStateFlow(false)
+    val isRefreshingDiscovery: StateFlow<Boolean> = _isRefreshingDiscovery.asStateFlow()
+
     private val _isLoadingMoreHero = MutableStateFlow(false)
     val isLoadingMoreHero: StateFlow<Boolean> = _isLoadingMoreHero.asStateFlow()
 
@@ -170,17 +173,20 @@ class PulseViewModel(
     private var likedRecsJob: Job? = null
     private var heroLoadMoreJob: Job? = null
     private var discoveryLoadMoreJob: Job? = null
+    private var refreshJob: Job? = null
+    private var stage2Job: Job? = null
+    private var manualRefreshCount: Int = 0
 
     private var hasRestoredEqFromPrefs = false
 
     init {
+        refreshCatalogAndRecommendations()
         viewModelScope.launch {
             libraryRepo.purgeLegacyAudiusCache()
             libraryRepo.verifyOfflineCacheIntegrity()
             if (SafMusicImporter.hasDeviceAudioPermission(appContext)) {
                 scanDeviceAudioTracks(silentIfNoPermission = true)
             }
-            refreshCatalogAndRecommendations()
         }
         observeActiveTrackChanges()
         observePlaybackPreferences()
@@ -309,6 +315,8 @@ class PulseViewModel(
         showLoading: Boolean = true
     ) {
         lastMoodPrompt = moodPrompt
+        refreshJob?.cancel()
+        stage2Job?.cancel()
         heroLoadMoreJob?.cancel()
         discoveryLoadMoreJob?.cancel()
         heroPage = 0
@@ -318,14 +326,47 @@ class PulseViewModel(
         _isLoadingMoreHero.value = false
         _isLoadingMoreDiscovery.value = false
 
-        viewModelScope.launch {
-            if (showLoading || _discoveryState.value !is UiState.Success) {
+        refreshJob = viewModelScope.launch {
+            val hadSuccessContent = _discoveryState.value is UiState.Success
+            if (showLoading && !hadSuccessContent) {
                 _discoveryState.value = UiState.Loading
+            } else if (showLoading) {
+                _isRefreshingDiscovery.value = true
             }
+
             try {
                 val offline = settings.value.offlineMode
-                val signals = libraryRepo.getRecentSignals()
-                val roomSnapshot = libraryRepo.getAllTracksSnapshot()
+                val (signals, roomSnapshot) = coroutineScope {
+                    val s = async { libraryRepo.getRecentSignals() }
+                    val r = async { libraryRepo.getAllTracksSnapshot() }
+                    s.await() to r.await()
+                }
+                val roomById = roomSnapshot.associateBy { it.id }
+
+                // Instant cache-first Stage-1 hydration so returning users see songs in <30ms
+                if (!hadSuccessContent && !offline && roomSnapshot.isNotEmpty()) {
+                    val cachedCandidates = (roomSnapshot + allLibraryTracks.value + _remoteCatalog.value)
+                        .distinctBy { it.id }
+                        .filterNot { it.id in dismissedDiscoveryIds }
+                    if (cachedCandidates.isNotEmpty()) {
+                        val cachedBundle = recommendationEngine.buildStage1Recommendations(
+                            candidates = cachedCandidates,
+                            signals = signals,
+                            friendFeedPosts = latestFriendPosts,
+                            moodPrompt = moodPrompt,
+                            offlineMode = false
+                        )
+                        val cachedYtBento = cachedCandidates
+                            .filter { it.sourceType == TrackSourceType.YOUTUBE }
+                            .distinctBy { it.id }
+                            .take(24)
+                        _discoveryState.value = UiState.Success(
+                            cachedBundle.copy(youtubeLikedRecs = cachedYtBento)
+                        )
+                        _isRefreshingDiscovery.value = true
+                    }
+                }
+
                 val liveDna = recommendationEngine.computeSonicDna(signals, roomSnapshot)
                 val likedTracks = collectLikedSeedTracks(roomSnapshot, signals)
 
@@ -334,36 +375,47 @@ class PulseViewModel(
                 if (!offline) {
                     val preferredGenres = liveDna.topGenres
                     val recentArtists = collectRecentArtistSeeds(likedTracks, roomSnapshot)
+                    val queryPage = if (hadSuccessContent && showLoading && moodPrompt.isNullOrBlank()) {
+                        ++manualRefreshCount
+                    } else {
+                        0
+                    }
 
                     coroutineScope {
                         val ytDeferred = async {
-                            try {
-                                youTubeClient.fetchDiscoveryCatalog(
-                                    moodPrompt = moodPrompt,
-                                    preferredGenres = preferredGenres,
-                                    recentArtists = recentArtists,
-                                    limit = 36
-                                )
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                Log.w("PulseVM", "YouTube discovery error: ${e.message}")
-                                emptyList()
-                            }
+                            withTimeoutOrNull(7_500L) {
+                                try {
+                                    youTubeClient.fetchDiscoveryCatalog(
+                                        moodPrompt = moodPrompt,
+                                        preferredGenres = preferredGenres,
+                                        recentArtists = recentArtists,
+                                        limit = 36,
+                                        page = queryPage
+                                    )
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.w("PulseVM", "YouTube discovery error: ${e.message}")
+                                    emptyList()
+                                }
+                            }.orEmpty()
                         }
                         val ytLikedDeferred = async {
-                            try {
-                                youTubeClient.fetchLikedBasedRecommendations(
-                                    likedTracks = likedTracks,
-                                    preferredGenres = preferredGenres,
-                                    limit = 36
-                                )
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                Log.w("PulseVM", "YouTube liked recommendations error: ${e.message}")
-                                emptyList()
-                            }
+                            withTimeoutOrNull(7_500L) {
+                                try {
+                                    youTubeClient.fetchLikedBasedRecommendations(
+                                        likedTracks = likedTracks,
+                                        preferredGenres = preferredGenres,
+                                        limit = 36,
+                                        page = queryPage
+                                    )
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.w("PulseVM", "YouTube liked recommendations error: ${e.message}")
+                                    emptyList()
+                                }
+                            }.orEmpty()
                         }
                         fetchedYtLikedRecs = ytLikedDeferred.await()
                             .filter { it.sourceType == TrackSourceType.YOUTUBE }
@@ -372,14 +424,14 @@ class PulseViewModel(
                             .distinctBy { it.id }
                     }
                     if (fetchedLive.isNotEmpty()) {
-                        val roomById = roomSnapshot.associateBy { it.id }
                         val mergedLive = fetchedLive.map { mergeSavedFlags(it, roomById[it.id]) }
-                        libraryRepo.cacheRemoteCatalog(mergedLive)
                         _remoteCatalog.value = mergedLive
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching { libraryRepo.cacheRemoteCatalog(mergedLive) }
+                        }
                     }
                 }
 
-                val roomById = roomSnapshot.associateBy { it.id }
                 val candidates = when {
                     offline -> libraryRepo.getOfflinePlayableSnapshot()
                     fetchedLive.isNotEmpty() ->
@@ -390,7 +442,8 @@ class PulseViewModel(
                         .ifEmpty { libraryRepo.getOfflinePlayableSnapshot() }
                 }.filterNot { it.id in dismissedDiscoveryIds }
 
-                val bundle = recommendationEngine.buildRecommendations(
+                // Immediate Stage-1 ranking (<5ms, zero Gemini blocking!)
+                val stage1Bundle = recommendationEngine.buildStage1Recommendations(
                     candidates = candidates,
                     signals = signals,
                     friendFeedPosts = latestFriendPosts,
@@ -402,11 +455,11 @@ class PulseViewModel(
                     candidates = candidates,
                     signals = signals,
                     friendFeedPosts = latestFriendPosts,
-                    sonicDna = bundle.sonicDna,
+                    sonicDna = stage1Bundle.sonicDna,
                     moodFilter = moodPrompt
                 )
-                val shownHeroIds = bundle.heroPicks.mapTo(HashSet()) { it.track.id }
-                val shownExploreIds = bundle.explorePicks.mapTo(HashSet()) { it.track.id }
+                val shownHeroIds = stage1Bundle.heroPicks.mapTo(HashSet()) { it.track.id }
+                val shownExploreIds = stage1Bundle.explorePicks.mapTo(HashSet()) { it.track.id }
                 heroOverflowPool = allScored.filter { it.track.id !in shownHeroIds && it.track.id !in dismissedDiscoveryIds }
                 discoveryOverflowPool = allScored.filter {
                     it.track.id !in shownHeroIds &&
@@ -418,24 +471,73 @@ class PulseViewModel(
                 _hasMoreDiscovery.value = !offline || discoveryOverflowPool.isNotEmpty()
 
                 val ytOnlyBento = (fetchedYtLikedRecs.map { mergeSavedFlags(it, roomById[it.id]) } +
-                    (bundle.heroPicks + bundle.replayPicks + bundle.explorePicks).map { it.track }
+                    (stage1Bundle.heroPicks + stage1Bundle.replayPicks + stage1Bundle.explorePicks).map { it.track }
                         .filter { it.sourceType == TrackSourceType.YOUTUBE })
                     .filter { it.sourceType == TrackSourceType.YOUTUBE }
                     .distinctBy { it.id }
                     .take(24)
 
                 _discoveryState.value = UiState.Success(
-                    bundle.copy(youtubeLikedRecs = ytOnlyBento)
+                    stage1Bundle.copy(youtubeLikedRecs = ytOnlyBento)
                 )
+                _isRefreshingDiscovery.value = false
+
+                // Non-blocking background Gemini Stage-2 enrichment (updates headlines & reasons cleanly in-place)
+                if (!offline && candidates.isNotEmpty()) {
+                    stage2Job = viewModelScope.launch {
+                        val enriched = runCatching {
+                            recommendationEngine.buildRecommendations(
+                                candidates = candidates,
+                                signals = signals,
+                                friendFeedPosts = latestFriendPosts,
+                                moodPrompt = moodPrompt,
+                                offlineMode = false
+                            )
+                        }.getOrNull() ?: return@launch
+
+                        if (!enriched.poweredByGemini) return@launch
+                        val reasonMap = (enriched.heroPicks + enriched.replayPicks + enriched.explorePicks)
+                            .associateBy { it.track.id }
+
+                        _discoveryState.update { state ->
+                            if (state is UiState.Success) {
+                                fun List<RecommendedPick>.enrichPicks(): List<RecommendedPick> = map { pick ->
+                                    val aiPick = reasonMap[pick.track.id]
+                                    if (aiPick != null) {
+                                        pick.copy(
+                                            category = aiPick.category,
+                                            reasonTag = aiPick.reasonTag,
+                                            explanation = aiPick.explanation
+                                        )
+                                    } else pick
+                                }
+                                state.copy(
+                                    data = state.data.copy(
+                                        djHeadline = enriched.djHeadline,
+                                        djSubheadline = enriched.djSubheadline,
+                                        poweredByGemini = true,
+                                        heroPicks = state.data.heroPicks.enrichPicks(),
+                                        replayPicks = state.data.replayPicks.enrichPicks(),
+                                        explorePicks = state.data.explorePicks.enrichPicks()
+                                    )
+                                )
+                            } else state
+                        }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _discoveryState.value = UiState.Error(
-                    YouTubeMusicClient.humanReadableError(
-                        error = e,
-                        fallback = "Couldn't load your personalized feed right now."
+                if (_discoveryState.value !is UiState.Success) {
+                    _discoveryState.value = UiState.Error(
+                        YouTubeMusicClient.humanReadableError(
+                            error = e,
+                            fallback = "Couldn't load your personalized feed right now."
+                        )
                     )
-                )
+                }
+            } finally {
+                _isRefreshingDiscovery.value = false
             }
         }
     }

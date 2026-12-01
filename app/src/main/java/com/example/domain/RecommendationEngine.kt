@@ -228,6 +228,47 @@ class RecommendationEngine {
     }
 
     /**
+     * Fast Stage 1 behavioral ranking (pure on-device, <5ms) so songs appear immediately
+     * without waiting for a cloud LLM round-trip.
+     */
+    fun buildStage1Recommendations(
+        candidates: List<Track>,
+        signals: List<ListeningSignalEntity>,
+        friendFeedPosts: List<FeedPostDoc>,
+        moodPrompt: String? = null,
+        offlineMode: Boolean = false
+    ): DiscoveryFeedBundle {
+        val sonicDna = computeSonicDna(signals, candidates)
+        val stage1 = scoreCandidatesStage1(candidates, signals, friendFeedPosts, sonicDna, moodPrompt)
+        if (stage1.isEmpty()) {
+            return DiscoveryFeedBundle(
+                djHeadline = "Import local tracks or go online to tune Pulse DJ",
+                djSubheadline = "Your behavioral recommendation engine updates with every listen",
+                sonicDna = sonicDna,
+                poweredByGemini = false
+            )
+        }
+        val promptLabel = moodPrompt?.trim()?.takeIf { it.isNotBlank() }
+        val headline = when {
+            offlineMode -> "Offline Behavioral Mix · ${currentTimeBucket()}"
+            promptLabel != null -> "$promptLabel · ${currentTimeBucket()} Mix"
+            else -> "Tuned For You · ${currentTimeBucket()} Wave"
+        }
+        val subheadline = if (offlineMode) {
+            "Ranked locally from your completion rates, replays, and BPM affinity"
+        } else {
+            "Personalized in real time from your taste profile, replays, and BPM affinity"
+        }
+        return packageBundle(
+            picks = stage1,
+            sonicDna = sonicDna,
+            headline = headline,
+            subheadline = subheadline,
+            poweredByGemini = false
+        )
+    }
+
+    /**
      * Stage 2: Gemini AI Re-Ranker & Context Explainer (with Stage 1 deterministic fallback).
      */
     suspend fun buildRecommendations(
@@ -278,7 +319,7 @@ class RecommendationEngine {
                 appendLine("Re-rank the best 12 tracks with crisp reasonTags and personalized 1-sentence explanations.")
             }
 
-            val response = withTimeout(60_000L) {
+            val response = withTimeout(12_000L) {
                 aiModel.generateContent(prompt)
             }
             val rawJson = response.text ?: throw IllegalStateException("Empty Gemini ranking response")

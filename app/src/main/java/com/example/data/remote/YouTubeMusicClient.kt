@@ -722,53 +722,58 @@ class YouTubeMusicClient internal constructor(
         val seedVideoIdSet = likedTracks.mapNotNull { it.youtubeVideoId }.toSet()
         val seedTrackKeySet = likedTracks.map { it.trackKey }.toSet()
 
-        val radioBatches = if (ytLikedSeeds.isNotEmpty()) {
-            coroutineScope {
-                ytLikedSeeds.take(2).map { (videoId, seedTrack) ->
-                    async {
-                        val nextRecs = runCatching {
-                            queryWebRemixNextRecommendations(videoId = videoId, limit = 16)
-                        }.getOrDefault(emptyList())
-                        val raw = if (nextRecs.isNotEmpty()) {
-                            nextRecs
-                        } else {
-                            runCatching {
-                                fetchRelatedViaNewPipe(videoId = videoId, limit = 14)
-                            }.getOrDefault(emptyList())
-                        }
-                        raw.map { rec ->
-                            if (rec.genre == "YouTube" && seedTrack.genre.isNotBlank() && !seedTrack.genre.equals("YouTube", true)) {
-                                rec.copy(genre = seedTrack.genre)
-                            } else rec
-                        }
-                    }
-                }.awaitAll()
-            }
-        } else {
-            emptyList()
-        }
-
         val likedQueries = buildLikedRecommendationQueries(
             likedTracks = likedTracks,
             preferredGenres = preferredGenres,
             page = page
         )
         val perQuery = ((limit / likedQueries.size.coerceAtLeast(1)) + 6).coerceIn(10, 22)
-        val searchBatches = coroutineScope {
-            likedQueries.map { q ->
+
+        val (radioBatches, searchBatches) = coroutineScope {
+            val radioDeferred = if (ytLikedSeeds.isNotEmpty()) {
                 async {
-                    val filtered = runCatching {
-                        queryWebRemixSearch(query = q, params = SONGS_FILTER_PARAMS, limit = perQuery)
-                    }.getOrDefault(emptyList())
-                    if (filtered.isNotEmpty()) {
-                        filtered
-                    } else {
-                        runCatching {
-                            queryWebRemixSearch(query = q, params = null, limit = perQuery)
-                        }.getOrDefault(emptyList())
-                    }
+                    ytLikedSeeds.take(2).map { (videoId, seedTrack) ->
+                        async {
+                            val nextRecs = runCatching {
+                                queryWebRemixNextRecommendations(videoId = videoId, limit = 16)
+                            }.getOrDefault(emptyList())
+                            val raw = if (nextRecs.isNotEmpty()) {
+                                nextRecs
+                            } else {
+                                runCatching {
+                                    fetchRelatedViaNewPipe(videoId = videoId, limit = 14)
+                                }.getOrDefault(emptyList())
+                            }
+                            raw.map { rec ->
+                                if (rec.genre == "YouTube" && seedTrack.genre.isNotBlank() && !seedTrack.genre.equals("YouTube", true)) {
+                                    rec.copy(genre = seedTrack.genre)
+                                } else rec
+                            }
+                        }
+                    }.awaitAll()
                 }
-            }.awaitAll()
+            } else {
+                async { emptyList() }
+            }
+
+            val searchDeferred = async {
+                likedQueries.map { q ->
+                    async {
+                        val filtered = runCatching {
+                            queryWebRemixSearch(query = q, params = SONGS_FILTER_PARAMS, limit = perQuery)
+                        }.getOrDefault(emptyList())
+                        if (filtered.isNotEmpty()) {
+                            filtered
+                        } else {
+                            runCatching {
+                                queryWebRemixSearch(query = q, params = null, limit = perQuery)
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                }.awaitAll()
+            }
+
+            radioDeferred.await() to searchDeferred.await()
         }
 
         val prioritized = rankLikedArtistRecommendations(
@@ -2041,11 +2046,11 @@ class YouTubeMusicClient internal constructor(
             .header("X-YouTube-Client-Name", "67")
             .header("X-YouTube-Client-Version", WEB_REMIX_CLIENT_VERSION)
 
-        sessionManager.getOrFetchVisitorData(playbackOkHttpClient)?.let { visitor ->
+        sessionManager.getOrFetchVisitorData(probeOkHttpClient)?.let { visitor ->
             reqBuilder.header("X-Goog-Visitor-Id", visitor)
         }
 
-        playbackOkHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+        probeOkHttpClient.newCall(reqBuilder.build()).execute().use { response ->
             if (!response.isSuccessful) {
                 throw YouTubeHttpException(
                     response.code,
@@ -2087,11 +2092,11 @@ class YouTubeMusicClient internal constructor(
             .header("X-YouTube-Client-Name", "67")
             .header("X-YouTube-Client-Version", WEB_REMIX_CLIENT_VERSION)
 
-        sessionManager.getOrFetchVisitorData(playbackOkHttpClient)?.let { visitor ->
+        sessionManager.getOrFetchVisitorData(probeOkHttpClient)?.let { visitor ->
             reqBuilder.header("X-Goog-Visitor-Id", visitor)
         }
 
-        playbackOkHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+        probeOkHttpClient.newCall(reqBuilder.build()).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("YouTube Music next HTTP ${response.code}")
             }

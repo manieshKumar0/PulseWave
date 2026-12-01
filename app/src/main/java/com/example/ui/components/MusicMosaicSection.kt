@@ -102,8 +102,66 @@ fun MusicMosaicDarkSection(
                             spec = spec,
                             slotIndex = slotIdx,
                             track = track,
-                            scalePx = scalePx,
                             onClick = { if (track != null) onPlayTrack(track) }
+                        )
+                    }
+                }
+            ) { measurables, _ ->
+                val placeables = measurables.mapIndexed { index, measurable ->
+                    val spec = MosaicTileSpecs[index]
+                    val wPx = (spec.refWidth * scalePx).roundToInt().coerceAtLeast(1)
+                    val hPx = (spec.refHeight * scalePx).roundToInt().coerceAtLeast(1)
+                    measurable.measure(Constraints.fixed(wPx, hPx)) to spec
+                }
+                val totalW = panelWidthPx.roundToInt().coerceAtLeast(1)
+                val totalH = (MOSAIC_REF_HEIGHT * scalePx).roundToInt().coerceAtLeast(1)
+                layout(totalW, totalH) {
+                    placeables.forEach { (placeable, spec) ->
+                        placeable.placeRelative(
+                            x = (spec.refX * scalePx).roundToInt(),
+                            y = (spec.refY * scalePx).roundToInt()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MusicMosaicSkeletonSection(
+    shimmerBrush: Brush,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .widthIn(max = 560.dp)
+            .testTag("music_mosaic_skeleton_section")
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val density = LocalDensity.current
+            val scaleDp = (maxWidth.value / MOSAIC_REF_PANEL_WIDTH).coerceAtLeast(0.4f)
+            val panelWidthPx = with(density) { maxWidth.toPx() }
+            val scalePx = (panelWidthPx / MOSAIC_REF_PANEL_WIDTH).coerceAtLeast(0.4f)
+            val mosaicHeightDp = (MOSAIC_REF_HEIGHT * scaleDp).dp
+
+            Layout(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(mosaicHeightDp),
+                content = {
+                    MosaicTileSpecs.forEach { spec ->
+                        val shape = remember(spec.id) {
+                            OrganicSvgShape(spec.pathData, spec.refWidth, spec.refHeight)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(shape)
+                                .background(shimmerBrush)
                         )
                     }
                 }
@@ -135,14 +193,10 @@ private fun MosaicSongTile(
     spec: MosaicTileSpec,
     slotIndex: Int,
     track: Track?,
-    scalePx: Float,
     onClick: () -> Unit
 ) {
     val shape = remember(spec.id) {
         OrganicSvgShape(spec.pathData, spec.refWidth, spec.refHeight)
-    }
-    val gradientStops = remember(spec.id) {
-        if (spec.gradientColors.size >= 2) spec.gradientColors else listOf(Color(0xFF6E5198), Color(0xFF2B2045))
     }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -201,13 +255,7 @@ private fun MosaicSongTile(
                 alpha = entryAlpha
             }
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = gradientStops,
-                    start = Offset.Zero,
-                    end = Offset(0.35f * spec.refWidth * scalePx, spec.refHeight * scalePx)
-                )
-            )
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

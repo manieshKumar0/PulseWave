@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,7 +55,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -58,13 +69,14 @@ import com.example.data.model.DiscoveryFeedBundle
 import com.example.data.model.RecommendedPick
 import com.example.data.model.Track
 import com.example.data.model.TrackSourceType
+import com.example.domain.RecommendationEngine
 import com.example.ui.components.MosaicTileSpecs
 import com.example.ui.components.MusicMosaicDarkSection
+import com.example.ui.components.MusicMosaicSkeletonSection
 import com.example.ui.components.ObsidianGlassCard
 import com.example.ui.components.PulseScreenHeader
 import com.example.ui.components.TrackArtworkThumb
 import com.example.ui.components.TrackRowItem
-import com.example.domain.RecommendationEngine
 import com.example.ui.theme.MintElectric
 import com.example.ui.theme.UltravioletPulse
 import com.example.ui.viewmodel.UiState
@@ -83,6 +95,7 @@ fun ForYouScreen(
     isLoadingMoreDiscovery: Boolean = false,
     hasMoreDiscovery: Boolean = true,
     onLoadMoreDiscovery: () -> Unit = {},
+    isRefreshing: Boolean = false,
     onRefreshWithMood: (String?) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
@@ -141,6 +154,12 @@ fun ForYouScreen(
             }
     }
 
+    val loadingShimmerBrush = if (discoveryState is UiState.Loading) {
+        rememberForYouShimmerBrush()
+    } else {
+        null
+    }
+
     LazyColumn(
         state = verticalListState,
         modifier = modifier.fillMaxSize(),
@@ -148,6 +167,21 @@ fun ForYouScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
+            val isSpinning = isRefreshing || discoveryState is UiState.Loading
+            val refreshSpin = remember { Animatable(0f) }
+            LaunchedEffect(isSpinning) {
+                if (isSpinning) {
+                    while (true) {
+                        val target = refreshSpin.value + 360f
+                        refreshSpin.animateTo(
+                            targetValue = target,
+                            animationSpec = tween(durationMillis = 750, easing = LinearEasing)
+                        )
+                    }
+                } else {
+                    refreshSpin.snapTo(0f)
+                }
+            }
             PulseScreenHeader(
                 title = "For You",
                 titleTestTag = "for_you_header_title",
@@ -161,7 +195,8 @@ fun ForYouScreen(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Refresh recommendations",
-                            tint = MaterialTheme.colorScheme.onBackground
+                            tint = if (isSpinning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.graphicsLayer { rotationZ = refreshSpin.value }
                         )
                     }
                 }
@@ -170,23 +205,52 @@ fun ForYouScreen(
 
         when (discoveryState) {
             is UiState.Loading -> {
-                item {
+                val shimmerBrush = loadingShimmerBrush!!
+                item(key = "for_you_loading_mosaic") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(36.dp),
+                            .testTag("for_you_loading_skeleton"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator()
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "Scoring tracks & running Stage-2 re-ranker...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        MusicMosaicSkeletonSection(shimmerBrush = shimmerBrush)
+                    }
+                }
+                item(key = "for_you_loading_hero_title") {
+                    Box(
+                        modifier = Modifier
+                            .width(215.dp)
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(shimmerBrush)
+                    )
+                }
+                item(key = "for_you_loading_hero_row") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(
+                            count = RecommendationEngine.INITIAL_HERO_PAGE_SIZE,
+                            key = { "hero_skel_$it" }
+                        ) {
+                            HeroRecommendationSkeletonCard(shimmerBrush = shimmerBrush)
                         }
                     }
+                }
+                item(key = "for_you_loading_discovery_title") {
+                    Box(
+                        modifier = Modifier
+                            .width(195.dp)
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(shimmerBrush)
+                    )
+                }
+                items(
+                    count = RecommendationEngine.DISCOVERY_PAGE_SIZE,
+                    key = { "discovery_skel_$it" }
+                ) { idx ->
+                    DiscoveryTrackSkeletonRow(index = idx, shimmerBrush = shimmerBrush)
                 }
             }
             is UiState.Error -> {
@@ -499,6 +563,174 @@ private fun HeroRecommendationCard(
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(Icons.Rounded.Share, contentDescription = "Share track", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberForYouShimmerBrush(): Brush {
+    val transition = rememberInfiniteTransition(label = "for_you_shimmer")
+    val shimmerOffset by transition.animateFloat(
+        initialValue = -400f,
+        targetValue = 1400f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer_offset"
+    )
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val baseColor = if (isDark) {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+    }
+    val highlightColor = if (isDark) {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+    } else {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+    }
+    return Brush.linearGradient(
+        colors = listOf(baseColor, highlightColor, baseColor),
+        start = Offset(shimmerOffset, 0f),
+        end = Offset(shimmerOffset + 380f, 260f)
+    )
+}
+
+@Composable
+private fun HeroRecommendationSkeletonCard(shimmerBrush: Brush) {
+    Surface(
+        modifier = Modifier.width(248.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(152.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(shimmerBrush)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.76f)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(shimmerBrush)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.52f)
+                        .height(15.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(shimmerBrush)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(end = 15.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(shimmerBrush)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoveryTrackSkeletonRow(
+    index: Int,
+    shimmerBrush: Brush
+) {
+    val titleFractions = listOf(0.74f, 0.60f, 0.82f, 0.66f, 0.70f)
+    val artistFractions = listOf(0.46f, 0.54f, 0.40f, 0.50f, 0.44f)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(shimmerBrush)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(titleFractions[index % titleFractions.size])
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(shimmerBrush)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(artistFractions[index % artistFractions.size])
+                        .height(13.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(shimmerBrush)
+                )
+                Box(
+                    modifier = Modifier
+                        .width(56.dp)
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(shimmerBrush)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Row(
+                modifier = Modifier.padding(end = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(shimmerBrush)
+                    )
                 }
             }
         }

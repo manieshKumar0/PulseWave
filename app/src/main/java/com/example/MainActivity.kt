@@ -362,6 +362,7 @@ private fun AuthenticatedPulseApp(
         }
     )
     val discoveryState by pulseViewModel.discoveryState.collectAsStateWithLifecycle()
+    val isRefreshingDiscovery by pulseViewModel.isRefreshingDiscovery.collectAsStateWithLifecycle()
     val isLoadingMoreHero by pulseViewModel.isLoadingMoreHero.collectAsStateWithLifecycle()
     val hasMoreHeroPicks by pulseViewModel.hasMoreHeroPicks.collectAsStateWithLifecycle()
     val isLoadingMoreDiscovery by pulseViewModel.isLoadingMoreDiscovery.collectAsStateWithLifecycle()
@@ -990,6 +991,7 @@ private fun AuthenticatedPulseApp(
                                                 isLoadingMoreDiscovery = isLoadingMoreDiscovery,
                                                 hasMoreDiscovery = hasMoreDiscovery,
                                                 onLoadMoreDiscovery = { pulseViewModel.loadMoreDiscoveryTracks() },
+                                                isRefreshing = isRefreshingDiscovery,
                                                 onRefreshWithMood = { mood -> pulseViewModel.refreshCatalogAndRecommendations(mood) },
                                                 onPlayTrack = { track, queue ->
                                                     pulseViewModel.playTrack(track, queue)

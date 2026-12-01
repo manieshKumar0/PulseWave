@@ -1104,8 +1104,8 @@ private fun SearchTrackSkeletonCard(index: Int) {
         ),
         label = "search_shimmer_progress"
     )
-    val baseColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-    val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+    val baseColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.70f)
+    val highlightColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
     val sweepStart = (progress * 900f) - 300f - (index * 45f)
     val shimmerBrush = Brush.linearGradient(
         colors = listOf(baseColor, highlightColor, baseColor),
