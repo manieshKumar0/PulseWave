@@ -69,7 +69,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -98,6 +97,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -541,13 +541,6 @@ private fun AuthenticatedPulseApp(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .then(
-                    if (settings.dynamicAlbumGlow) {
-                        Modifier.dynamicAmbientGlow(glowColor, MaterialTheme.colorScheme.secondary, intensity = 0.18f)
-                    } else {
-                        Modifier
-                    }
-                )
                 .onGloballyPositioned { coords ->
                     rootCoordinates = coords
                     rootWidthPx = coords.size.width.toFloat()
@@ -696,6 +689,7 @@ private fun AuthenticatedPulseApp(
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
+                            val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
                             Surface(
                                 modifier = Modifier
                                     .widthIn(max = 590.dp)
@@ -712,39 +706,101 @@ private fun AuthenticatedPulseApp(
                                 border = BorderStroke(
                                     width = 1.dp,
                                     brush = Brush.linearGradient(
-                                        colors = listOf(
-                                            Color.White.copy(alpha = 0.55f),
-                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
-                                            Color.White.copy(alpha = 0.20f)
-                                        )
+                                        colors = if (isDarkTheme) {
+                                            listOf(
+                                                Color.White.copy(alpha = 0.34f),
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.24f),
+                                                Color.White.copy(alpha = 0.14f)
+                                            )
+                                        } else {
+                                            listOf(
+                                                Color.White.copy(alpha = 0.88f),
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                            )
+                                        }
                                     )
                                 )
                             ) {
                                 val navPillShape = RoundedCornerShape(36.dp)
+                                val backdropBaseColor = MaterialTheme.colorScheme.background
                                 Box(modifier = Modifier.fillMaxWidth()) {
                                     if (canUseBackdropBlur) {
                                         Box(
                                             modifier = Modifier
                                                 .matchParentSize()
                                                 .clip(navPillShape)
-                                                .blur(
-                                                    radius = 23.dp,
-                                                    edgeTreatment = BlurredEdgeTreatment.Rectangle
-                                                )
-                                                .clipToBounds()
-                                                .drawBehind {
-                                                    val dx = navPillOriginInRoot.x - contentOriginInRoot.x
-                                                    val dy = navPillOriginInRoot.y - contentOriginInRoot.y
-                                                    translate(left = -dx, top = -dy) {
-                                                        drawLayer(backdropGraphicsLayer)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .matchParentSize()
+                                                    .layout { measurable, constraints ->
+                                                        val padPx = 28.dp.roundToPx()
+                                                        val paddedW = (constraints.maxWidth + padPx * 2).coerceAtLeast(1)
+                                                        val paddedH = (constraints.maxHeight + padPx * 2).coerceAtLeast(1)
+                                                        val placeable = measurable.measure(
+                                                            Constraints.fixed(paddedW, paddedH)
+                                                        )
+                                                        layout(constraints.maxWidth, constraints.maxHeight) {
+                                                            placeable.place(-padPx, -padPx)
+                                                        }
                                                     }
-                                                }
-                                        )
+                                                    .blur(
+                                                        radius = 28.dp,
+                                                        edgeTreatment = BlurredEdgeTreatment.Rectangle
+                                                    )
+                                                    .clipToBounds()
+                                                    .drawBehind {
+                                                        drawRect(color = backdropBaseColor)
+                                                        val padPx = 28.dp.toPx()
+                                                        val dx = navPillOriginInRoot.x - contentOriginInRoot.x - padPx
+                                                        val dy = navPillOriginInRoot.y - contentOriginInRoot.y - padPx
+                                                        translate(left = -dx, top = -dy) {
+                                                            drawLayer(backdropGraphicsLayer)
+                                                        }
+                                                    }
+                                            )
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .matchParentSize()
                                                 .clip(navPillShape)
-                                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.44f))
+                                                .background(
+                                                    brush = Brush.verticalGradient(
+                                                        colors = if (isDarkTheme) {
+                                                            listOf(
+                                                                Color.White.copy(alpha = 0.14f),
+                                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.30f),
+                                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.40f)
+                                                            )
+                                                        } else {
+                                                            listOf(
+                                                                Color.White.copy(alpha = 0.34f),
+                                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.16f),
+                                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.24f)
+                                                            )
+                                                        }
+                                                    )
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    brush = Brush.verticalGradient(
+                                                        colors = if (isDarkTheme) {
+                                                            listOf(
+                                                                Color.White.copy(alpha = 0.22f),
+                                                                Color.Transparent,
+                                                                Color.Black.copy(alpha = 0.14f)
+                                                            )
+                                                        } else {
+                                                            listOf(
+                                                                Color.White.copy(alpha = 0.78f),
+                                                                Color.Transparent,
+                                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)
+                                                            )
+                                                        }
+                                                    ),
+                                                    shape = navPillShape
+                                                )
                                         )
                                     }
 
@@ -790,7 +846,7 @@ private fun AuthenticatedPulseApp(
                                                     .background(backgroundColor)
                                                     .clickable(
                                                         interactionSource = remember { MutableInteractionSource() },
-                                                        indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary)
+                                                        indication = null
                                                     ) {
                                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         selectTab(index)
@@ -833,14 +889,9 @@ private fun AuthenticatedPulseApp(
                 }
             ) { innerPadding ->
                 val layoutDirection = LocalLayoutDirection.current
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(
-                            start = innerPadding.calculateStartPadding(layoutDirection),
-                            top = innerPadding.calculateTopPadding(),
-                            end = innerPadding.calculateEndPadding(layoutDirection)
-                        )
                         .onGloballyPositioned { coords ->
                             if (coords.isAttached) {
                                 contentOriginInRoot = coords.positionInRoot()
@@ -856,7 +907,24 @@ private fun AuthenticatedPulseApp(
                                 drawContent()
                             }
                         }
+                        .background(MaterialTheme.colorScheme.background)
+                        .then(
+                            if (settings.dynamicAlbumGlow) {
+                                Modifier.dynamicAmbientGlow(glowColor, MaterialTheme.colorScheme.secondary, intensity = 0.18f)
+                            } else {
+                                Modifier
+                            }
+                        )
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = innerPadding.calculateStartPadding(layoutDirection),
+                                top = innerPadding.calculateTopPadding(),
+                                end = innerPadding.calculateEndPadding(layoutDirection)
+                            )
+                    ) {
                     if (isExpandedScreen && !isOnSubRoute) {
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
@@ -1172,6 +1240,7 @@ private fun AuthenticatedPulseApp(
                         }
                     }
                 }
+            }
             }
 
             // Unified shared-container morph connecting Fullscreen NowPlaying <-> Docked MiniPlayer
