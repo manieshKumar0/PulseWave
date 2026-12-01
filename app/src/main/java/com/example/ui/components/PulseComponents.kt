@@ -1,13 +1,25 @@
 package com.example.ui.components
 
+import android.os.Build
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +49,6 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -51,7 +62,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -69,15 +79,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -85,9 +103,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -95,6 +121,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,10 +131,18 @@ import com.example.data.model.CollaborativePlaylistDoc
 import com.example.data.model.Track
 import com.example.data.model.TrackSourceType
 import com.example.data.model.UserProfile
+import com.example.media.AudioSpectrumBus
+import com.example.media.AudioVisualizerFrame
 import com.example.ui.theme.CoralWave
 import com.example.ui.theme.MintElectric
 import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.theme.UltravioletPulse
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.pow
+import kotlin.math.sin
 
 @Composable
 fun PulseWaveBrandLogo(
@@ -321,104 +356,506 @@ fun MiniPlayerBar(
     onTogglePlay: () -> Unit,
     onSkipNext: () -> Unit,
     onOpenNowPlaying: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    backdropLayer: GraphicsLayer? = null,
+    backdropOriginInRoot: Offset = Offset.Zero,
+    enableBackdropBlur: Boolean = false,
+    beatEnergy: Float = 0.25f
 ) {
     val progress = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val capsuleShape = RoundedCornerShape(32.dp)
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val canUseBlur = enableBackdropBlur && backdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val backdropBaseColor = MaterialTheme.colorScheme.background
 
-    ObsidianGlassCard(
+    var miniOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    val dragOffsetX = remember { Animatable(0f) }
+    val currentOnSkipNext by rememberUpdatedState(onSkipNext)
+    val currentOnSkipPrevious by rememberUpdatedState(onSkipPrevious)
+    val currentHasPrevious by rememberUpdatedState(hasPrevious)
+
+    val cardInteraction = remember { MutableInteractionSource() }
+    val isCardPressed by cardInteraction.collectIsPressedAsState()
+    val cardScale by animateFloatAsState(
+        targetValue = if (isCardPressed) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+        label = "mini_capsule_press_scale"
+    )
+
+    val playInteraction = remember { MutableInteractionSource() }
+    val isPlayPressed by playInteraction.collectIsPressedAsState()
+    val playScale by animateFloatAsState(
+        targetValue = if (isPlayPressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 580f),
+        label = "mini_play_press_scale"
+    )
+
+    val vinylAngle = remember { Animatable(0f) }
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
+            while (true) {
+                val target = vinylAngle.value + 360f
+                vinylAngle.animateTo(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 9000, easing = LinearEasing)
+                )
+            }
+        }
+    }
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val ringTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
+
+    Surface(
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) {
+                    miniOriginInRoot = coords.positionInRoot()
+                }
+            }
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+                translationX = dragOffsetX.value
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { _, dragAmount ->
+                        scope.launch {
+                            dragOffsetX.snapTo((dragOffsetX.value + dragAmount * 0.65f).coerceIn(-76f, 76f))
+                        }
+                    },
+                    onDragEnd = {
+                        scope.launch {
+                            val offset = dragOffsetX.value
+                            if (offset <= -44f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnSkipNext()
+                            } else if (offset >= 44f && currentHasPrevious) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnSkipPrevious()
+                            }
+                            dragOffsetX.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            dragOffsetX.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
+                            )
+                        }
+                    }
+                )
+            }
             .testTag("mini_player_bar"),
-        cornerRadius = 20.dp,
-        accentTint = MaterialTheme.colorScheme.primary,
-        onClick = onOpenNowPlaying
+        shape = capsuleShape,
+        color = if (canUseBlur) Color.Transparent else MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 12.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                colors = if (isDarkTheme) {
+                    listOf(
+                        Color.White.copy(alpha = 0.30f),
+                        primaryColor.copy(alpha = 0.28f),
+                        Color.White.copy(alpha = 0.12f)
+                    )
+                } else {
+                    listOf(
+                        Color.White.copy(alpha = 0.90f),
+                        primaryColor.copy(alpha = 0.24f),
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.26f)
+                    )
+                }
+            )
+        )
     ) {
-        Column {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (canUseBlur && backdropLayer != null) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(capsuleShape)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .layout { measurable, constraints ->
+                                val padPx = 28.dp.roundToPx()
+                                val paddedW = (constraints.maxWidth + padPx * 2).coerceAtLeast(1)
+                                val paddedH = (constraints.maxHeight + padPx * 2).coerceAtLeast(1)
+                                val placeable = measurable.measure(
+                                    Constraints.fixed(paddedW, paddedH)
+                                )
+                                layout(constraints.maxWidth, constraints.maxHeight) {
+                                    placeable.place(-padPx, -padPx)
+                                }
+                            }
+                            .blur(
+                                radius = 28.dp,
+                                edgeTreatment = BlurredEdgeTreatment.Rectangle
+                            )
+                            .clipToBounds()
+                            .drawBehind {
+                                drawRect(color = backdropBaseColor)
+                                val padPx = 28.dp.toPx()
+                                val dx = miniOriginInRoot.x - backdropOriginInRoot.x - padPx
+                                val dy = miniOriginInRoot.y - backdropOriginInRoot.y - padPx
+                                translate(left = -dx, top = -dy) {
+                                    drawLayer(backdropLayer)
+                                }
+                            }
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(capsuleShape)
+                        .background(
+                            brush = Brush.verticalGradient(
+                                colors = if (isDarkTheme) {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.13f),
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.34f),
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.44f)
+                                    )
+                                } else {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.40f),
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.20f),
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.26f)
+                                    )
+                                }
+                            )
+                        )
+                        .drawBehind {
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        primaryColor.copy(alpha = if (isDarkTheme) 0.18f else 0.12f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(34.dp.toPx(), size.height * 0.5f),
+                                    radius = size.height * 1.9f
+                                )
+                            )
+                        }
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(
+                                colors = if (isDarkTheme) {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.22f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.14f)
+                                    )
+                                } else {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.80f),
+                                        Color.Transparent,
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)
+                                    )
+                                }
+                            ),
+                            shape = capsuleShape
+                        )
+                )
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                    .clip(capsuleShape)
+                    .clickable(
+                        interactionSource = cardInteraction,
+                        indication = null,
+                        onClick = onOpenNowPlaying
+                    )
+                    .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TrackArtworkThumb(
-                    artworkUrl = track.displayArtworkUri,
-                    title = track.title,
-                    modifier = Modifier.size(46.dp),
-                    cornerRadius = 12.dp
-                )
+                // Orbital spinning vinyl disc framed by a live radial progress halo
+                Box(
+                    modifier = Modifier.size(48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokeWidth = 2.6.dp.toPx()
+                        val inset = strokeWidth / 2f
+                        val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+                        drawArc(
+                            color = ringTrackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                        )
+                        if (progress > 0.002f) {
+                            drawArc(
+                                brush = Brush.sweepGradient(
+                                    colors = listOf(
+                                        primaryColor,
+                                        secondaryColor,
+                                        primaryColor
+                                    )
+                                ),
+                                startAngle = -90f,
+                                sweepAngle = 360f * progress,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = arcSize,
+                                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .graphicsLayer { rotationZ = vinylAngle.value }
+                            .clip(CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        TrackArtworkThumb(
+                            artworkUrl = track.displayArtworkUri,
+                            title = track.title,
+                            modifier = Modifier.fillMaxSize(),
+                            cornerRadius = 20.dp
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .border(0.8.dp, Color.White.copy(alpha = 0.36f), CircleShape)
+                        )
+                    }
+                }
+
                 Spacer(Modifier.width(10.dp))
+
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(Modifier.height(1.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
+                        MiniWaveformBars(
+                            isPlaying = isPlaying,
+                            positionMs = positionMs,
+                            bpm = track.bpm,
+                            beatEnergy = beatEnergy,
+                            color = primaryColor
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
                             text = track.artist,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                IconButton(
-                    onClick = onSkipPrevious,
-                    enabled = hasPrevious,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("mini_player_previous")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Previous track",
-                        tint = if (hasPrevious) {
-                            LocalContentColor.current
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f)
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onSkipPrevious,
+                        enabled = hasPrevious,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("mini_player_previous")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "Previous track",
+                            modifier = Modifier.size(20.dp),
+                            tint = if (hasPrevious) {
+                                LocalContentColor.current.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.30f)
+                            }
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = playInteraction,
+                                indication = null,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTogglePlay()
+                                }
+                            )
+                            .testTag("mini_player_play_pause"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .graphicsLayer {
+                                    scaleX = playScale
+                                    scaleY = playScale
+                                }
+                                .clip(CircleShape)
+                                .background(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(
+                                        alpha = if (isPlaying) 0.92f else 0.78f
+                                    )
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = primaryColor.copy(alpha = if (isPlaying) 0.32f else 0.20f),
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AnimatedContent(
+                                targetState = isPlaying,
+                                transitionSpec = {
+                                    (fadeIn(tween(150)) + scaleIn(initialScale = 0.78f, animationSpec = tween(160)))
+                                        .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.78f, animationSpec = tween(120)))
+                                },
+                                label = "mini_play_pause_icon"
+                            ) { playing ->
+                                Icon(
+                                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (playing) "Pause" else "Play",
+                                    tint = primaryColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
-                    )
-                }
-                IconButton(
-                    onClick = onTogglePlay,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("mini_player_play_pause")
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-                IconButton(
-                    onClick = onSkipNext,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("mini_player_next")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next track"
-                    )
+                    }
+
+                    IconButton(
+                        onClick = onSkipNext,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("mini_player_next")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Next track",
+                            modifier = Modifier.size(20.dp),
+                            tint = LocalContentColor.current.copy(alpha = 0.85f)
+                        )
+                    }
                 }
             }
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
+        }
+    }
+}
+
+@Composable
+private fun MiniWaveformBars(
+    isPlaying: Boolean,
+    positionMs: Long,
+    bpm: Int,
+    beatEnergy: Float,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val restingHeights = remember { floatArrayOf(0.28f, 0.48f, 0.28f) }
+    val smoothedBars = remember { floatArrayOf(0.28f, 0.48f, 0.28f) }
+    var frameTick by remember { mutableLongStateOf(0L) }
+
+    val currentPositionMs by rememberUpdatedState(positionMs)
+    val currentBpm by rememberUpdatedState(bpm)
+    val currentEnergy by rememberUpdatedState(beatEnergy)
+
+    LaunchedEffect(isPlaying) {
+        var lastNanos = 0L
+        while (true) {
+            var keepRunning = false
+            withFrameNanos { frameNanos ->
+                val dt = if (lastNanos == 0L) {
+                    0.016f
+                } else {
+                    ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+                }
+                lastNanos = frameNanos
+
+                val liveFrame = if (isPlaying) {
+                    AudioSpectrumBus.sampleNow(isPlaying = true)
+                } else {
+                    AudioVisualizerFrame.EMPTY
+                }
+
+                val attackAlpha = 1f - exp(-dt * 28f)
+                val decayAlpha = 1f - exp(-dt * 10f)
+
+                val beatPeriodMs = (60_000.0 / currentBpm.coerceIn(60, 200)).toFloat()
+                val songSec = currentPositionMs / 1000f
+                val songBeatPhase = ((currentPositionMs % beatPeriodMs.toLong().coerceAtLeast(1L)) / beatPeriodMs).coerceIn(0f, 1f)
+                val songPulse = ((cos(songBeatPhase * 2f * PI.toFloat()) * 0.5f + 0.5f).pow(2)).coerceIn(0f, 1f)
+
+                for (i in 0..2) {
+                    val target = when {
+                        !isPlaying -> restingHeights[i]
+                        liveFrame.isLive -> when (i) {
+                            0 -> (0.20f + liveFrame.bassEnergy * 0.82f + liveFrame.beatImpulse * 0.34f).coerceIn(0.20f, 1f)
+                            1 -> (0.22f + liveFrame.midEnergy * 1.05f + liveFrame.overallEnergy * 0.22f).coerceIn(0.22f, 1f)
+                            else -> (0.20f + liveFrame.highEnergy * 1.25f + liveFrame.beatImpulse * 0.20f).coerceIn(0.20f, 1f)
+                        }
+                        else -> {
+                            val energyScale = currentEnergy.coerceIn(0.15f, 1f)
+                            val bandWave = when (i) {
+                                0 -> 0.32f + 0.68f * songPulse
+                                1 -> 0.38f + 0.62f * (0.5f + 0.5f * sin(songSec * 5.2f + 1.1f))
+                                else -> 0.28f + 0.72f * (0.5f + 0.5f * sin(songSec * 8.4f + 2.4f))
+                            }
+                            (0.22f + energyScale * 0.75f * bandWave).coerceIn(0.22f, 0.98f)
+                        }
+                    }
+
+                    val cur = smoothedBars[i]
+                    val alpha = if (target >= cur) attackAlpha else decayAlpha
+                    val next = cur + (target - cur) * alpha
+                    smoothedBars[i] = next
+                    if (isPlaying || abs(next - restingHeights[i]) > 0.01f) {
+                        keepRunning = true
+                    }
+                }
+                frameTick = frameNanos
+            }
+            if (!keepRunning) break
+        }
+    }
+
+    Canvas(modifier = modifier.size(width = 13.dp, height = 12.dp)) {
+        frameTick
+        val barWidth = size.width / 5f
+        val gap = barWidth
+        for (i in 0..2) {
+            val fraction = smoothedBars[i].coerceIn(0.20f, 1f)
+            val barH = (size.height * fraction).coerceAtLeast(barWidth)
+            val x = i * (barWidth + gap)
+            val y = (size.height - barH) / 2f
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, y),
+                size = Size(barWidth, barH),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
             )
         }
     }

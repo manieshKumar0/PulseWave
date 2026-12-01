@@ -1226,9 +1226,9 @@ private fun AuthenticatedPulseApp(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(bottom = innerPadding.calculateBottomPadding())
-                                    .widthIn(max = 600.dp)
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .widthIn(max = 590.dp)
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
                                     .height(anchorHeightDp)
                                     .onGloballyPositioned { coords ->
                                         val root = rootCoordinates
@@ -1292,8 +1292,8 @@ private fun AuthenticatedPulseApp(
                 val shouldRenderUnifiedCard = showNowPlaying || t > 0.005f || !isOnSubRoute
 
                 if (shouldRenderUnifiedCard) {
-                    val fallbackWidth = (rootWidthPx - with(density) { 24.dp.toPx() })
-                        .coerceAtMost(with(density) { 600.dp.toPx() })
+                    val fallbackWidth = (rootWidthPx - with(density) { 32.dp.toPx() })
+                        .coerceAtMost(with(density) { 590.dp.toPx() })
                         .coerceAtLeast(1f)
                     val fallbackHeight = miniMeasuredHeightPx.toFloat().coerceAtLeast(1f)
                     val fallbackLeft = (rootWidthPx - fallbackWidth) / 2f
@@ -1317,7 +1317,7 @@ private fun AuthenticatedPulseApp(
                     val cardHeightPx = (targetMiniRect.height + (rootHeightPx - targetMiniRect.height) * t)
                         .coerceAtLeast(1f)
                     val midCornerBoost = sin(t * PI).toFloat() * 14f
-                    val cardCornerDp = ((20f * (1f - t)) + midCornerBoost).dp
+                    val cardCornerDp = ((32f * (1f - t)) + midCornerBoost).dp
                     val cardShape = RoundedCornerShape(cardCornerDp)
                     val midFlightFactor = sin(t * PI).toFloat().coerceIn(0f, 1f)
                     val tiltDeg = if (isBackGestureActive && showNowPlaying) {
@@ -1531,7 +1531,10 @@ private fun AuthenticatedPulseApp(
                                     onSkipPrevious = { pulseViewModel.playbackController.skipPrevious() },
                                     onTogglePlay = { pulseViewModel.playbackController.togglePlayPause() },
                                     onSkipNext = { pulseViewModel.playbackController.skipNext() },
-                                    onOpenNowPlaying = { showNowPlaying = true }
+                                    onOpenNowPlaying = { showNowPlaying = true },
+                                    backdropLayer = backdropGraphicsLayer,
+                                    backdropOriginInRoot = contentOriginInRoot,
+                                    enableBackdropBlur = canUseBackdropBlur && !isExpandedScreen && !isOnSubRoute
                                 )
                             }
                         }
@@ -1602,6 +1605,9 @@ private fun LiveMiniPlayerOverlay(
     onTogglePlay: () -> Unit,
     onSkipNext: () -> Unit,
     onOpenNowPlaying: () -> Unit,
+    backdropLayer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null,
+    backdropOriginInRoot: Offset = Offset.Zero,
+    enableBackdropBlur: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val state by playbackStateFlow.collectAsStateWithLifecycle()
@@ -1623,6 +1629,10 @@ private fun LiveMiniPlayerOverlay(
         onTogglePlay = onTogglePlay,
         onSkipNext = onSkipNext,
         onOpenNowPlaying = onOpenNowPlaying,
-        modifier = modifier
+        modifier = modifier,
+        backdropLayer = backdropLayer,
+        backdropOriginInRoot = backdropOriginInRoot,
+        enableBackdropBlur = enableBackdropBlur,
+        beatEnergy = state.beatPulseEnergy
     )
 }
