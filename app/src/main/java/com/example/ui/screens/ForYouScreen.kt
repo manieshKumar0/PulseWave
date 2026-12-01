@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -58,7 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -77,6 +78,7 @@ import com.example.ui.components.ObsidianGlassCard
 import com.example.ui.components.PulseScreenHeader
 import com.example.ui.components.TrackArtworkThumb
 import com.example.ui.components.TrackRowItem
+import com.example.ui.theme.LocalThemeLightFraction
 import com.example.ui.theme.MintElectric
 import com.example.ui.theme.UltravioletPulse
 import com.example.ui.viewmodel.UiState
@@ -107,7 +109,7 @@ fun ForYouScreen(
 ) {
     val verticalListState = rememberLazyListState()
     val heroRowState = rememberLazyListState()
-    var visibleExploreLimit by remember { mutableIntStateOf(RecommendationEngine.DISCOVERY_PAGE_SIZE) }
+    var visibleExploreLimit by rememberSaveable { mutableIntStateOf(RecommendationEngine.DISCOVERY_PAGE_SIZE) }
 
     val loadedExploreCount = (discoveryState as? UiState.Success)?.data?.explorePicks?.size ?: 0
     val loadedHeroCount = (discoveryState as? UiState.Success)?.data?.heroPicks?.size ?: 0
@@ -581,17 +583,17 @@ private fun rememberForYouShimmerBrush(): Brush {
         ),
         label = "shimmer_offset"
     )
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val baseColor = if (isDark) {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-    }
-    val highlightColor = if (isDark) {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
-    } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-    }
+    val lightFraction = LocalThemeLightFraction.current
+    val baseColor = lerp(
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+        lightFraction
+    )
+    val highlightColor = lerp(
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        lightFraction
+    )
     return Brush.linearGradient(
         colors = listOf(baseColor, highlightColor, baseColor),
         start = Offset(shimmerOffset, 0f),

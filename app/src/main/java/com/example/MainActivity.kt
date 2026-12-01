@@ -3,15 +3,17 @@ package com.example
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -19,10 +21,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -97,7 +101,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -118,6 +122,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -166,7 +171,9 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SocialGuestGateScreen
 import com.example.ui.screens.SocialHubScreen
 import com.example.ui.screens.VisualizerSettingsScreen
+import com.example.ui.theme.LocalThemeLightFraction
 import com.example.ui.theme.PulseWaveTheme
+import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.PulseViewModel
 import com.example.ui.viewmodel.SocialViewModel
 import com.example.ui.viewmodel.UiState
@@ -180,6 +187,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -208,7 +216,25 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
-        enableEdgeToEdge()
+        val initialThemeMode = PreferencesRepository.getCachedThemeMode(this)
+        val initialIsDark = when (initialThemeMode) {
+            ThemeMode.DARK -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        }
+        window.setBackgroundDrawable(ColorDrawable(if (initialIsDark) 0xFF222831.toInt() else 0xFFF5F7FC.toInt()))
+        enableEdgeToEdge(
+            statusBarStyle = if (initialIsDark) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            },
+            navigationBarStyle = if (initialIsDark) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            }
+        )
         handlePlaybackIntent(intent)
 
         setContent {
@@ -237,7 +263,7 @@ class MainActivity : ComponentActivity() {
             }
 
             if (currentUser == null && !skipAuthForGuest) {
-                PulseWaveTheme {
+                PulseWaveTheme(themeMode = initialThemeMode) {
                     AuthScreen(
                         onAuthSuccess = { /* authStateFlow advances automatically */ },
                         onSkip = { skipAuthForGuest = true }
@@ -524,6 +550,31 @@ private fun AuthenticatedPulseApp(
         activeRoom?.takeIf { it.active }
     }
 
+    val systemDark = isSystemInDarkTheme()
+    val resolvedDark = when (settings.themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> systemDark
+    }
+    val hostActivity = context as? ComponentActivity
+    LaunchedEffect(resolvedDark) {
+        val insetsController = hostActivity?.let {
+            WindowCompat.getInsetsController(it.window, it.window.decorView)
+        }
+        val needsBarUpdate = insetsController != null &&
+            (insetsController.isAppearanceLightStatusBars != !resolvedDark ||
+                insetsController.isAppearanceLightNavigationBars != !resolvedDark)
+        if (needsBarUpdate) {
+            kotlinx.coroutines.delay(260L)
+            insetsController.isAppearanceLightStatusBars = !resolvedDark
+            insetsController.isAppearanceLightNavigationBars = !resolvedDark
+            kotlinx.coroutines.delay(320L)
+            hostActivity.window.setBackgroundDrawable(
+                ColorDrawable(if (resolvedDark) 0xFF222831.toInt() else 0xFFF5F7FC.toInt())
+            )
+        }
+    }
+
     PulseWaveTheme(
         themeMode = settings.themeMode,
         albumAccentOverride = albumAccent
@@ -690,7 +741,7 @@ private fun AuthenticatedPulseApp(
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                            val lightBlend = LocalThemeLightFraction.current
                             Surface(
                                 modifier = Modifier
                                     .widthIn(max = 590.dp)
@@ -707,19 +758,15 @@ private fun AuthenticatedPulseApp(
                                 border = BorderStroke(
                                     width = 1.dp,
                                     brush = Brush.linearGradient(
-                                        colors = if (isDarkTheme) {
-                                            listOf(
-                                                Color.White.copy(alpha = 0.34f),
-                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.24f),
-                                                Color.White.copy(alpha = 0.14f)
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.34f + (0.54f * lightBlend)),
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.24f + (0.06f * lightBlend)),
+                                            androidx.compose.ui.graphics.lerp(
+                                                Color.White.copy(alpha = 0.14f),
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                                lightBlend
                                             )
-                                        } else {
-                                            listOf(
-                                                Color.White.copy(alpha = 0.88f),
-                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                            )
-                                        }
+                                        )
                                     )
                                 )
                             ) {
@@ -768,37 +815,29 @@ private fun AuthenticatedPulseApp(
                                                 .clip(navPillShape)
                                                 .background(
                                                     brush = Brush.verticalGradient(
-                                                        colors = if (isDarkTheme) {
-                                                            listOf(
-                                                                Color.White.copy(alpha = 0.14f),
-                                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.30f),
-                                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.40f)
+                                                        colors = listOf(
+                                                            Color.White.copy(alpha = 0.14f + (0.20f * lightBlend)),
+                                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.30f - (0.14f * lightBlend)),
+                                                            androidx.compose.ui.graphics.lerp(
+                                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.40f),
+                                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.24f),
+                                                                lightBlend
                                                             )
-                                                        } else {
-                                                            listOf(
-                                                                Color.White.copy(alpha = 0.34f),
-                                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.16f),
-                                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.24f)
-                                                            )
-                                                        }
+                                                        )
                                                     )
                                                 )
                                                 .border(
                                                     width = 1.dp,
                                                     brush = Brush.verticalGradient(
-                                                        colors = if (isDarkTheme) {
-                                                            listOf(
-                                                                Color.White.copy(alpha = 0.22f),
-                                                                Color.Transparent,
-                                                                Color.Black.copy(alpha = 0.14f)
+                                                        colors = listOf(
+                                                            Color.White.copy(alpha = 0.22f + (0.56f * lightBlend)),
+                                                            Color.Transparent,
+                                                            androidx.compose.ui.graphics.lerp(
+                                                                Color.Black.copy(alpha = 0.14f),
+                                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
+                                                                lightBlend
                                                             )
-                                                        } else {
-                                                            listOf(
-                                                                Color.White.copy(alpha = 0.78f),
-                                                                Color.Transparent,
-                                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)
-                                                            )
-                                                        }
+                                                        )
                                                     ),
                                                     shape = navPillShape
                                                 )
@@ -820,24 +859,18 @@ private fun AuthenticatedPulseApp(
                                                 label = "tab_weight_$index"
                                             )
 
-                                            val backgroundColor by animateColorAsState(
-                                                targetValue = if (selected) {
-                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
-                                                } else {
-                                                    Color.Transparent
-                                                },
-                                                animationSpec = tween(durationMillis = 250),
-                                                label = "tab_bg_$index"
+                                            val selectedFraction by animateFloatAsState(
+                                                targetValue = if (selected) 1f else 0f,
+                                                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                                                label = "tab_select_fraction_$index"
                                             )
-
-                                            val contentColor by animateColorAsState(
-                                                targetValue = if (selected) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
-                                                },
-                                                animationSpec = tween(durationMillis = 220),
-                                                label = "tab_color_$index"
+                                            val backgroundColor = MaterialTheme.colorScheme.primaryContainer.copy(
+                                                alpha = 0.75f * selectedFraction
+                                            )
+                                            val contentColor = lerp(
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                                MaterialTheme.colorScheme.primary,
+                                                selectedFraction
                                             )
 
                                             Box(
@@ -964,7 +997,7 @@ private fun AuthenticatedPulseApp(
                             composable<HomeTabsRoute> {
                                 HorizontalPager(
                                     state = pagerState,
-                                    beyondViewportPageCount = 3,
+                                    beyondViewportPageCount = 0,
                                     userScrollEnabled = false,
                                     key = { it },
                                     modifier = Modifier.fillMaxSize()
@@ -1143,6 +1176,9 @@ private fun AuthenticatedPulseApp(
                                                     onUpdateEqReverb = { pulseViewModel.updateReverbPreset(it) },
                                                     onResetEqualizer = { pulseViewModel.resetEqualizer() },
                                                     onSelectThemeMode = { pulseViewModel.setThemeMode(it) },
+                                                    onSelectThemeModeWithOrigin = { mode, _ ->
+                                                        pulseViewModel.setThemeMode(mode)
+                                                    },
                                                     onToggleDynamicGlow = { pulseViewModel.setDynamicAlbumGlow(it) },
                                                     onOpenVisualizerSettings = { navController.navigate(VisualizerStudioRoute) },
                                                     onImportSafAudio = { uris, isCloud -> pulseViewModel.importSafAudio(uris, isCloud) },

@@ -69,7 +69,7 @@ class PulseViewModel(
 ) : ViewModel() {
 
     val settings: StateFlow<UserAppSettings> = prefsRepo.settingsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UserAppSettings())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, prefsRepo.getInitialSettingsSnapshot())
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
 
@@ -1411,7 +1411,8 @@ class PulseViewModel(
     }
 
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+        PreferencesRepository.cacheThemeMode(appContext, mode)
+        viewModelScope.launch(Dispatchers.IO) { prefsRepo.setThemeMode(mode) }
     }
 
     fun setOfflineMode(enabled: Boolean) {

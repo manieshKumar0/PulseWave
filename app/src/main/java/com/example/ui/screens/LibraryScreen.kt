@@ -8,12 +8,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -80,6 +81,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -90,7 +92,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -119,6 +121,7 @@ import com.example.ui.components.PulseScreenHeader
 import com.example.ui.components.SwipeToDismissMusicCard
 import com.example.ui.components.TrackRowItem
 import com.example.ui.theme.DarkSlateContainer
+import com.example.ui.theme.LocalThemeLightFraction
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.UltravioletPulse
 import com.example.ui.viewmodel.UiState
@@ -176,10 +179,21 @@ fun LibraryScreen(
         }
     }
 
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val filters = LibraryFilter.entries
-    var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
-    val listStates = remember { LibraryFilter.entries.associateWith { LazyListState() } }
+    var selectedFilter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
+    val allListState = rememberLazyListState()
+    val downloadedListState = rememberLazyListState()
+    val deviceListState = rememberLazyListState()
+    val sharedListState = rememberLazyListState()
+    val listStates = remember(allListState, downloadedListState, deviceListState, sharedListState) {
+        mapOf(
+            LibraryFilter.ALL to allListState,
+            LibraryFilter.DOWNLOADED to downloadedListState,
+            LibraryFilter.DEVICE to deviceListState,
+            LibraryFilter.SHARED to sharedListState
+        )
+    }
     val haptics = LocalHapticFeedback.current
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
 
@@ -1025,13 +1039,13 @@ private fun LibrarySegmentedTabBar(
                 label = "library_tab_indicator_width"
             )
 
-            val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-            val activeTabFill = if (isDarkSurface) DarkSlateContainer else ObsidianSurface
-            val activeTabBorder = if (isDarkSurface) {
-                Color.White.copy(alpha = 0.16f)
-            } else {
-                Color.Black.copy(alpha = 0.14f)
-            }
+            val lightFraction = LocalThemeLightFraction.current
+            val activeTabFill = lerp(DarkSlateContainer, ObsidianSurface, lightFraction)
+            val activeTabBorder = lerp(
+                Color.White.copy(alpha = 0.16f),
+                Color.Black.copy(alpha = 0.14f),
+                lightFraction
+            )
 
             Box(
                 modifier = Modifier
@@ -1053,14 +1067,15 @@ private fun LibrarySegmentedTabBar(
             ) {
                 filters.forEach { filter ->
                     val isSelected = selectedFilter == filter
-                    val labelColor by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            Color.White
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        animationSpec = tween(durationMillis = 70),
+                    val selectedFraction by animateFloatAsState(
+                        targetValue = if (isSelected) 1f else 0f,
+                        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
                         label = "library_tab_label_${filter.name}"
+                    )
+                    val labelColor = lerp(
+                        MaterialTheme.colorScheme.onSurfaceVariant,
+                        Color.White,
+                        selectedFraction
                     )
 
                     Box(

@@ -37,7 +37,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -47,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.LyricLine
 import com.example.data.model.LyricNoteDoc
 import com.example.ui.theme.FrauncesFontFamily
+import com.example.ui.theme.LocalThemeLightFraction
 import com.example.ui.theme.UltravioletPulse
 
 /**
@@ -287,18 +287,17 @@ private fun FocusedCenterLyricLine(
     pinnedNotes: List<LyricNoteDoc>,
     onClick: () -> Unit
 ) {
-    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-
-    val activeTextColor = if (isDarkSurface) {
-        lerp(accentColor, Color(0xFFFFF5E4), 0.46f)
-    } else {
-        lerp(accentColor, MaterialTheme.colorScheme.onSurface, 0.20f)
-    }
-    val introTextColor = if (isDarkSurface) {
-        lerp(accentColor, Color.White, 0.25f).copy(alpha = 0.72f)
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
-    }
+    val lightFraction = LocalThemeLightFraction.current
+    val activeTextColor = lerp(
+        lerp(accentColor, Color(0xFFFFF5E4), 0.46f),
+        lerp(accentColor, MaterialTheme.colorScheme.onSurface, 0.20f),
+        lightFraction
+    )
+    val introTextColor = lerp(
+        lerp(accentColor, Color.White, 0.25f).copy(alpha = 0.72f),
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+        lightFraction
+    )
 
     val centerTextStyle = MaterialTheme.typography.headlineMedium.copy(
         fontFamily = FrauncesFontFamily,
@@ -356,12 +355,12 @@ private fun BlurredPeripheralLyricLine(
     line: LyricLine,
     onClick: () -> Unit
 ) {
-    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val peripheralColor = if (isDarkSurface) {
-        Color.White.copy(alpha = 0.28f)
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)
-    }
+    val lightFraction = LocalThemeLightFraction.current
+    val peripheralColor = lerp(
+        Color.White.copy(alpha = 0.28f),
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
+        lightFraction
+    )
 
     val peripheralTextStyle = MaterialTheme.typography.titleMedium.copy(
         fontFamily = FrauncesFontFamily,

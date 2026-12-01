@@ -3,8 +3,19 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,13 +61,33 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.data.local.OfflineCacheSummary
 import com.example.data.local.UserAppSettings
@@ -68,9 +100,14 @@ import com.example.ui.components.GoogleGLogo
 import com.example.ui.components.ObsidianGlassCard
 import com.example.ui.components.PulseScreenHeader
 import com.example.ui.components.VisualizerStyle
+import com.example.ui.theme.LocalThemeLightFraction
 import com.example.ui.theme.MintElectric
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.UltravioletPulse
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun SettingsScreen(
@@ -98,6 +135,7 @@ fun SettingsScreen(
     onUpdateEqReverb: (Int) -> Unit,
     onResetEqualizer: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectThemeModeWithOrigin: ((ThemeMode, Offset) -> Unit)? = null,
     onToggleDynamicGlow: (Boolean) -> Unit,
     onOpenVisualizerSettings: () -> Unit = {},
     onImportSafAudio: (List<Uri>, Boolean) -> Unit,
@@ -120,14 +158,18 @@ fun SettingsScreen(
         if (uris.isNotEmpty()) onImportSafAudio(uris, true)
     }
 
-    val downloadedCount = tracks.count { it.isDownloaded }
-    val deviceCount = tracks.count { it.sourceType == TrackSourceType.LOCAL_SAF }
-    val cloudCount = tracks.count { it.sourceType == TrackSourceType.CLOUD_SAF }
-    val localTracks = tracks.filter {
-        it.sourceType == TrackSourceType.LOCAL_SAF || it.sourceType == TrackSourceType.CLOUD_SAF || it.isDownloaded
+    val downloadedCount = remember(tracks) { tracks.count { it.isDownloaded } }
+    val deviceCount = remember(tracks) { tracks.count { it.sourceType == TrackSourceType.LOCAL_SAF } }
+    val cloudCount = remember(tracks) { tracks.count { it.sourceType == TrackSourceType.CLOUD_SAF } }
+    val localTracks = remember(tracks) {
+        tracks.filter {
+            it.sourceType == TrackSourceType.LOCAL_SAF || it.sourceType == TrackSourceType.CLOUD_SAF || it.isDownloaded
+        }
     }
-    val localWithLyricsCount = localTracks.count {
-        it.syncedLrcText.isNotBlank() || it.plainLyrics.isNotBlank()
+    val localWithLyricsCount = remember(localTracks) {
+        localTracks.count {
+            it.syncedLrcText.isNotBlank() || it.plainLyrics.isNotBlank()
+        }
     }
 
     LazyColumn(
@@ -445,16 +487,31 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val lightFraction = LocalThemeLightFraction.current
+                        val themeIconTint = lerp(
+                            MaterialTheme.colorScheme.primary,
+                            Color(0xFFE08B1F),
+                            lightFraction
+                        )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                                contentDescription = null,
-                                tint = if (isDarkTheme) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            AnimatedContent(
+                                targetState = isDarkTheme,
+                                transitionSpec = {
+                                    (fadeIn(tween(340, easing = FastOutSlowInEasing)) + scaleIn(initialScale = 0.84f, animationSpec = tween(340, easing = FastOutSlowInEasing)))
+                                        .togetherWith(fadeOut(tween(240, easing = FastOutSlowInEasing)) + scaleOut(targetScale = 0.84f, animationSpec = tween(240, easing = FastOutSlowInEasing)))
+                                },
+                                label = "settings_theme_icon_anim"
+                            ) { dark ->
+                                Icon(
+                                    imageVector = if (dark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                                    contentDescription = null,
+                                    tint = themeIconTint
+                                )
+                            }
                             Column {
                                 Text("Dark Theme", style = MaterialTheme.typography.titleMedium)
                                 Text(
@@ -464,12 +521,16 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        Switch(
-                            checked = isDarkTheme,
-                            onCheckedChange = { enabled ->
-                                onSelectThemeMode(if (enabled) ThemeMode.DARK else ThemeMode.LIGHT)
-                            },
-                            modifier = Modifier.testTag("theme_mode_switch")
+                        CelestialThemeToggle(
+                            isDarkTheme = isDarkTheme,
+                            onToggle = { enabled, centerInRoot ->
+                                val targetMode = if (enabled) ThemeMode.DARK else ThemeMode.LIGHT
+                                if (onSelectThemeModeWithOrigin != null) {
+                                    onSelectThemeModeWithOrigin(targetMode, centerInRoot)
+                                } else {
+                                    onSelectThemeMode(targetMode)
+                                }
+                            }
                         )
                     }
 
@@ -691,6 +752,187 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Clear Cached Stream Metadata")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CelestialThemeToggle(
+    isDarkTheme: Boolean,
+    onToggle: (Boolean, Offset) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    var centerInRoot by remember { mutableStateOf(Offset.Zero) }
+    var visualDark by remember { mutableStateOf(isDarkTheme) }
+    androidx.compose.runtime.LaunchedEffect(isDarkTheme) {
+        visualDark = isDarkTheme
+    }
+
+    val darkProgress by animateFloatAsState(
+        targetValue = if (visualDark) 1f else 0f,
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "celestial_dark_progress"
+    )
+
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) {
+                    centerInRoot = coords.positionInRoot() + Offset(
+                        coords.size.width / 2f,
+                        coords.size.height / 2f
+                    )
+                }
+            }
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Switch
+            ) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val nextDark = !visualDark
+                visualDark = nextDark
+                onToggle(nextDark, centerInRoot)
+            }
+            .semantics {
+                contentDescription = if (visualDark) "Dark theme enabled" else "Light theme enabled"
+                toggleableState = if (visualDark) ToggleableState.On else ToggleableState.Off
+            }
+            .testTag("theme_mode_switch"),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 64.dp, height = 34.dp)
+                .clip(CircleShape)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val t = darkProgress.coerceIn(0f, 1f)
+                val trackStart = lerp(Color(0xFFAAD8FF), Color(0xFF171E2E), t)
+                val trackEnd = lerp(Color(0xFFFDE4A6), Color(0xFF313C58), t)
+                val borderColor = lerp(
+                    Color.White.copy(alpha = 0.78f),
+                    Color.White.copy(alpha = 0.22f),
+                    t
+                )
+                val corner = androidx.compose.ui.geometry.CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(listOf(trackStart, trackEnd)),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = borderColor,
+                    cornerRadius = corner,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+
+                if (t > 0.02f) {
+                    drawCircle(
+                        color = Color(0xFFDFD0B8).copy(alpha = 0.85f * t),
+                        radius = 1.6.dp.toPx(),
+                        center = Offset(size.width * 0.22f, size.height * 0.30f)
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.70f * t),
+                        radius = 1.1.dp.toPx(),
+                        center = Offset(size.width * 0.38f, size.height * 0.64f)
+                    )
+                    drawCircle(
+                        color = Color(0xFFDFD0B8).copy(alpha = 0.65f * t),
+                        radius = 1.3.dp.toPx(),
+                        center = Offset(size.width * 0.16f, size.height * 0.72f)
+                    )
+                }
+                val lightProgress = 1f - t
+                if (lightProgress > 0.02f) {
+                    val cloudColor = Color.White.copy(alpha = 0.76f * lightProgress)
+                    drawCircle(
+                        color = cloudColor,
+                        radius = 4.2.dp.toPx(),
+                        center = Offset(size.width * 0.72f, size.height * 0.56f)
+                    )
+                    drawCircle(
+                        color = cloudColor,
+                        radius = 3.2.dp.toPx(),
+                        center = Offset(size.width * 0.80f, size.height * 0.60f)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset {
+                        val travelPx = (30.dp).roundToPx()
+                        val startPx = 4.dp.roundToPx()
+                        IntOffset(x = startPx + (travelPx * darkProgress).roundToInt(), y = 0)
+                    }
+                    .size(26.dp)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val sunAlpha = (1f - darkProgress).coerceIn(0f, 1f)
+                    val moonAlpha = darkProgress.coerceIn(0f, 1f)
+                    val orbCenter = Offset(size.width / 2f, size.height / 2f)
+
+                    if (sunAlpha > 0.01f) {
+                        drawCircle(
+                            color = Color(0xFFFFD166).copy(alpha = 0.34f * sunAlpha),
+                            radius = size.minDimension * 0.50f,
+                            center = orbCenter
+                        )
+                        rotate(degrees = (1f - darkProgress) * 90f, pivot = orbCenter) {
+                            val rayInner = size.minDimension * 0.30f
+                            val rayOuter = size.minDimension * 0.44f
+                            for (i in 0 until 8) {
+                                val angle = (i * PI / 4.0)
+                                val sx = orbCenter.x + cos(angle).toFloat() * rayInner
+                                val sy = orbCenter.y + sin(angle).toFloat() * rayInner
+                                val ex = orbCenter.x + cos(angle).toFloat() * rayOuter
+                                val ey = orbCenter.y + sin(angle).toFloat() * rayOuter
+                                drawLine(
+                                    color = Color(0xFFFFA62B).copy(alpha = sunAlpha),
+                                    start = Offset(sx, sy),
+                                    end = Offset(ex, ey),
+                                    strokeWidth = 1.6.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                        }
+                        drawCircle(
+                            color = Color(0xFFFFB703).copy(alpha = sunAlpha),
+                            radius = size.minDimension * 0.24f,
+                            center = orbCenter
+                        )
+                    }
+
+                    if (moonAlpha > 0.01f) {
+                        rotate(degrees = -24f + (darkProgress * 24f), pivot = orbCenter) {
+                            drawCircle(
+                                color = Color(0xFFDFD0B8).copy(alpha = 0.22f * moonAlpha),
+                                radius = size.minDimension * 0.48f,
+                                center = orbCenter
+                            )
+                            val moonRadius = size.minDimension * 0.34f
+                            drawCircle(
+                                color = Color(0xFFF5ECD9).copy(alpha = moonAlpha),
+                                radius = moonRadius,
+                                center = orbCenter
+                            )
+                            drawCircle(
+                                color = Color(0xFF28324A).copy(alpha = moonAlpha),
+                                radius = moonRadius * 0.80f,
+                                center = Offset(
+                                    orbCenter.x + moonRadius * 0.46f,
+                                    orbCenter.y - moonRadius * 0.32f
+                                )
+                            )
+                        }
                     }
                 }
             }

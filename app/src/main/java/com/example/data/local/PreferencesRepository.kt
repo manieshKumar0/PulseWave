@@ -13,8 +13,13 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.DefaultSoundscapes
 import com.example.data.remote.YouTubeMusicClient
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
 
 private val Context.pulseDataStore: DataStore<Preferences> by preferencesDataStore(name = "pulsewave_prefs")
 
@@ -68,8 +73,55 @@ class PreferencesRepository(private val context: Context) {
         val YOUTUBE_ACCOUNT_LABEL = stringPreferencesKey("youtube_account_label")
     }
 
-    val settingsFlow: Flow<UserAppSettings> = context.pulseDataStore.data.map { prefs ->
-        val mode = ThemeMode.entries.firstOrNull { it.name == prefs[Keys.THEME_MODE] } ?: ThemeMode.DARK
+    companion object {
+        private const val SYNC_PREFS_NAME = "pulsewave_theme_sync"
+        private const val SYNC_THEME_KEY = "theme_mode"
+        private val liveThemeMode = MutableStateFlow<ThemeMode?>(null)
+
+        fun getCachedThemeMode(context: Context): ThemeMode {
+            liveThemeMode.value?.let { return it }
+            val appCtx = context.applicationContext
+            val syncPrefs = appCtx.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+            val cachedName = syncPrefs.getString(SYNC_THEME_KEY, null)
+            if (cachedName != null) {
+                val resolved = ThemeMode.entries.firstOrNull { it.name == cachedName } ?: ThemeMode.DARK
+                liveThemeMode.value = resolved
+                return resolved
+            }
+            val fromDataStore = runCatching {
+                runBlocking(Dispatchers.IO) {
+                    appCtx.pulseDataStore.data.firstOrNull()?.get(Keys.THEME_MODE)
+                }
+            }.getOrNull()
+            val resolved = ThemeMode.entries.firstOrNull { it.name == fromDataStore } ?: ThemeMode.DARK
+            syncPrefs.edit().putString(SYNC_THEME_KEY, resolved.name).apply()
+            liveThemeMode.value = resolved
+            return resolved
+        }
+
+        fun cacheThemeMode(context: Context, mode: ThemeMode) {
+            liveThemeMode.value = mode
+            context.applicationContext
+                .getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(SYNC_THEME_KEY, mode.name)
+                .apply()
+        }
+    }
+
+    fun getInitialSettingsSnapshot(): UserAppSettings {
+        return UserAppSettings(themeMode = getCachedThemeMode(context))
+    }
+
+    val settingsFlow: Flow<UserAppSettings> = combine(
+        context.pulseDataStore.data,
+        liveThemeMode
+    ) { prefs, liveMode ->
+        val storedMode = ThemeMode.entries.firstOrNull { it.name == prefs[Keys.THEME_MODE] }
+        val mode = liveMode ?: storedMode ?: ThemeMode.DARK
+        if (liveMode == null && storedMode != null) {
+            cacheThemeMode(context, storedMode)
+        }
         val defaultPreset = DefaultSoundscapes.presets.first()
         val parsedBands = prefs[Keys.EQ_BANDS_CSV]
             ?.split(",")
@@ -102,6 +154,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
+        cacheThemeMode(context, mode)
         context.pulseDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 

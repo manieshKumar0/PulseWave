@@ -134,6 +134,7 @@ import com.example.data.model.UserProfile
 import com.example.media.AudioSpectrumBus
 import com.example.media.AudioVisualizerFrame
 import com.example.ui.theme.CoralWave
+import com.example.ui.theme.LocalThemeLightFraction
 import com.example.ui.theme.MintElectric
 import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.theme.UltravioletPulse
@@ -359,7 +360,7 @@ fun MiniPlayerBar(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val capsuleShape = RoundedCornerShape(32.dp)
-    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val lightBlend = LocalThemeLightFraction.current
     val canUseBlur = enableBackdropBlur && backdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val backdropBaseColor = MaterialTheme.colorScheme.background
 
@@ -457,19 +458,15 @@ fun MiniPlayerBar(
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.linearGradient(
-                colors = if (isDarkTheme) {
-                    listOf(
-                        Color.White.copy(alpha = 0.30f),
-                        primaryColor.copy(alpha = 0.28f),
-                        Color.White.copy(alpha = 0.12f)
+                colors = listOf(
+                    Color.White.copy(alpha = 0.30f + (0.60f * lightBlend)),
+                    primaryColor.copy(alpha = 0.28f - (0.04f * lightBlend)),
+                    androidx.compose.ui.graphics.lerp(
+                        Color.White.copy(alpha = 0.12f),
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.26f),
+                        lightBlend
                     )
-                } else {
-                    listOf(
-                        Color.White.copy(alpha = 0.90f),
-                        primaryColor.copy(alpha = 0.24f),
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.26f)
-                    )
-                }
+                )
             )
         )
     ) {
@@ -516,26 +513,22 @@ fun MiniPlayerBar(
                         .clip(capsuleShape)
                         .background(
                             brush = Brush.verticalGradient(
-                                colors = if (isDarkTheme) {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.13f),
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.34f),
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.44f)
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.13f + (0.27f * lightBlend)),
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.34f - (0.14f * lightBlend)),
+                                    androidx.compose.ui.graphics.lerp(
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.44f),
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.26f),
+                                        lightBlend
                                     )
-                                } else {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.40f),
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.20f),
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.26f)
-                                    )
-                                }
+                                )
                             )
                         )
                         .drawBehind {
                             drawRect(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        primaryColor.copy(alpha = if (isDarkTheme) 0.18f else 0.12f),
+                                        primaryColor.copy(alpha = 0.18f - (0.06f * lightBlend)),
                                         Color.Transparent
                                     ),
                                     center = Offset(34.dp.toPx(), size.height * 0.5f),
@@ -546,19 +539,15 @@ fun MiniPlayerBar(
                         .border(
                             width = 1.dp,
                             brush = Brush.verticalGradient(
-                                colors = if (isDarkTheme) {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.22f),
-                                        Color.Transparent,
-                                        Color.Black.copy(alpha = 0.14f)
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.22f + (0.58f * lightBlend)),
+                                    Color.Transparent,
+                                    androidx.compose.ui.graphics.lerp(
+                                        Color.Black.copy(alpha = 0.14f),
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.12f),
+                                        lightBlend
                                     )
-                                } else {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.80f),
-                                        Color.Transparent,
-                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)
-                                    )
-                                }
+                                )
                             ),
                             shape = capsuleShape
                         )

@@ -128,7 +128,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -177,6 +177,7 @@ import com.example.ui.components.VisualizerStyle
 import com.example.ui.components.dynamicAmbientGlow
 import com.example.ui.components.formatMillis
 import com.example.ui.theme.CoralWave
+import com.example.ui.theme.LocalThemeLightFraction
 import com.example.ui.theme.MintElectric
 import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.theme.UltravioletPulse
@@ -1174,12 +1175,12 @@ private fun PulseSeekBar(
     val fraction = (value / safeMax).coerceIn(0f, 1f)
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val inactiveTrackColor = if (isDarkSurface) {
-        Color.Black.copy(alpha = 0.36f)
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
-    }
+    val lightFraction = LocalThemeLightFraction.current
+    val inactiveTrackColor = lerp(
+        Color.Black.copy(alpha = 0.36f),
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+        lightFraction
+    )
 
     var trackWidthPx by remember { mutableIntStateOf(0) }
     var isPressed by remember { mutableStateOf(false) }
@@ -1825,13 +1826,18 @@ private fun UpNextQueueSheet(
                     .padding(top = 10.dp, bottom = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
+                val handleColor = lerp(
+                    Color.White.copy(alpha = 0.88f),
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                    LocalThemeLightFraction.current
+                )
                 Surface(
                     modifier = Modifier
                         .width(42.dp)
                         .height(4.dp)
                         .testTag("queue_sheet_drag_handle"),
                     shape = RoundedCornerShape(999.dp),
-                    color = Color.White.copy(alpha = 0.88f)
+                    color = handleColor
                 ) {}
             }
         }
