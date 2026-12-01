@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -81,22 +83,33 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -579,6 +592,10 @@ private fun AuthenticatedPulseApp(
             }
 
             val hasFloatingMiniPlayer = activeTrack != null && !showNowPlaying && !isOnSubRoute
+            val canUseBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            val backdropGraphicsLayer = rememberGraphicsLayer()
+            var contentOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+            var navPillOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
             Scaffold(
                 containerColor = Color.Transparent,
@@ -682,10 +699,15 @@ private fun AuthenticatedPulseApp(
                             Surface(
                                 modifier = Modifier
                                     .widthIn(max = 590.dp)
-                                    .fillMaxWidth(),
+                                    .fillMaxWidth()
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.isAttached) {
+                                            navPillOriginInRoot = coords.positionInRoot()
+                                        }
+                                    },
                                 shape = RoundedCornerShape(36.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
-                                tonalElevation = 8.dp,
+                                color = if (canUseBackdropBlur) Color.Transparent else MaterialTheme.colorScheme.surface.copy(alpha = 0.42f),
+                                tonalElevation = 0.dp,
                                 shadowElevation = 16.dp,
                                 border = BorderStroke(
                                     width = 1.dp,
@@ -698,79 +720,108 @@ private fun AuthenticatedPulseApp(
                                     )
                                 )
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    tabItems.forEachIndexed { index, tab ->
-                                        val selected = !isOnSubRoute && pagerState.targetPage == index
-                                        val animatedWeight by animateFloatAsState(
-                                            targetValue = if (selected) 1.55f else 1f,
-                                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
-                                            label = "tab_weight_$index"
-                                        )
-
-                                        val backgroundColor by animateColorAsState(
-                                            targetValue = if (selected) {
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
-                                            } else {
-                                                Color.Transparent
-                                            },
-                                            animationSpec = tween(durationMillis = 250),
-                                            label = "tab_bg_$index"
-                                        )
-
-                                        val contentColor by animateColorAsState(
-                                            targetValue = if (selected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
-                                            },
-                                            animationSpec = tween(durationMillis = 220),
-                                            label = "tab_color_$index"
-                                        )
-
+                                val navPillShape = RoundedCornerShape(36.dp)
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (canUseBackdropBlur) {
                                         Box(
                                             modifier = Modifier
-                                                .weight(animatedWeight)
-                                                .clip(RoundedCornerShape(28.dp))
-                                                .background(backgroundColor)
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary)
-                                                ) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    selectTab(index)
-                                                }
-                                                .padding(vertical = 12.dp, horizontal = if (selected) 12.dp else 4.dp)
-                                                .testTag(tab.navTestTag),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Row(
-                                                horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = tab.icon,
-                                                    contentDescription = tab.label,
-                                                    tint = contentColor,
-                                                    modifier = Modifier.size(24.dp)
+                                                .matchParentSize()
+                                                .clip(navPillShape)
+                                                .blur(
+                                                    radius = 23.dp,
+                                                    edgeTreatment = BlurredEdgeTreatment.Rectangle
                                                 )
-                                                if (selected) {
-                                                    Spacer(Modifier.width(8.dp))
-                                                    Text(
-                                                        text = tab.label,
-                                                        style = MaterialTheme.typography.labelMedium.copy(
-                                                            fontWeight = FontWeight.Bold,
-                                                            letterSpacing = 0.25.sp
-                                                        ),
-                                                        color = contentColor,
-                                                        maxLines = 1,
-                                                        softWrap = false
+                                                .clipToBounds()
+                                                .drawBehind {
+                                                    val dx = navPillOriginInRoot.x - contentOriginInRoot.x
+                                                    val dy = navPillOriginInRoot.y - contentOriginInRoot.y
+                                                    translate(left = -dx, top = -dy) {
+                                                        drawLayer(backdropGraphicsLayer)
+                                                    }
+                                                }
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .matchParentSize()
+                                                .clip(navPillShape)
+                                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.44f))
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        tabItems.forEachIndexed { index, tab ->
+                                            val selected = !isOnSubRoute && pagerState.targetPage == index
+                                            val animatedWeight by animateFloatAsState(
+                                                targetValue = if (selected) 1.55f else 1f,
+                                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
+                                                label = "tab_weight_$index"
+                                            )
+
+                                            val backgroundColor by animateColorAsState(
+                                                targetValue = if (selected) {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                                                } else {
+                                                    Color.Transparent
+                                                },
+                                                animationSpec = tween(durationMillis = 250),
+                                                label = "tab_bg_$index"
+                                            )
+
+                                            val contentColor by animateColorAsState(
+                                                targetValue = if (selected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                                                },
+                                                animationSpec = tween(durationMillis = 220),
+                                                label = "tab_color_$index"
+                                            )
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(animatedWeight)
+                                                    .clip(RoundedCornerShape(28.dp))
+                                                    .background(backgroundColor)
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary)
+                                                    ) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        selectTab(index)
+                                                    }
+                                                    .padding(vertical = 12.dp, horizontal = if (selected) 12.dp else 4.dp)
+                                                    .testTag(tab.navTestTag),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(
+                                                        imageVector = tab.icon,
+                                                        contentDescription = tab.label,
+                                                        tint = contentColor,
+                                                        modifier = Modifier.size(24.dp)
                                                     )
+                                                    if (selected) {
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text(
+                                                            text = tab.label,
+                                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                                fontWeight = FontWeight.Bold,
+                                                                letterSpacing = 0.25.sp
+                                                            ),
+                                                            color = contentColor,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -781,10 +832,30 @@ private fun AuthenticatedPulseApp(
                     }
                 }
             ) { innerPadding ->
+                val layoutDirection = LocalLayoutDirection.current
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(innerPadding)
+                        .padding(
+                            start = innerPadding.calculateStartPadding(layoutDirection),
+                            top = innerPadding.calculateTopPadding(),
+                            end = innerPadding.calculateEndPadding(layoutDirection)
+                        )
+                        .onGloballyPositioned { coords ->
+                            if (coords.isAttached) {
+                                contentOriginInRoot = coords.positionInRoot()
+                            }
+                        }
+                        .drawWithContent {
+                            if (canUseBackdropBlur && !isExpandedScreen && !isOnSubRoute) {
+                                backdropGraphicsLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(backdropGraphicsLayer)
+                            } else {
+                                drawContent()
+                            }
+                        }
                 ) {
                     if (isExpandedScreen && !isOnSubRoute) {
                         NavigationRail(
@@ -1086,6 +1157,7 @@ private fun AuthenticatedPulseApp(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
+                                    .padding(bottom = innerPadding.calculateBottomPadding())
                                     .widthIn(max = 600.dp)
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 10.dp)
