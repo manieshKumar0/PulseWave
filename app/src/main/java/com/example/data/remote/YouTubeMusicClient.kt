@@ -116,6 +116,14 @@ data class YouTubeSearchOutcome(
     val errorMessage: String? = null
 )
 
+data class ArtistCatalogResult(
+    val artistName: String,
+    val artworkUrl: String = "",
+    val subtitle: String = "",
+    val tracks: List<Track> = emptyList(),
+    val errorMessage: String? = null
+)
+
 internal data class InnerTubeFormatCandidate(
     val itag: Int,
     val url: String,
@@ -642,6 +650,101 @@ class YouTubeMusicClient internal constructor(
             null
         }
         YouTubeSearchOutcome(tracks = tracks, errorMessage = errorMessage)
+    }
+
+    suspend fun fetchArtistCatalog(
+        artistName: String,
+        limit: Int = 45
+    ): ArtistCatalogResult = withContext(Dispatchers.IO) {
+        val cleanArtist = extractPrimaryArtistName(artistName).ifBlank { artistName.trim() }
+        if (cleanArtist.isBlank()) {
+            return@withContext ArtistCatalogResult(artistName = artistName.trim())
+        }
+
+        val songsById = LinkedHashMap<String, Track>()
+        val seenTitleKeys = LinkedHashSet<String>()
+        var primaryError: Throwable? = null
+
+        fun addStrictArtistTrack(track: Track) {
+            if (isCompilationSpamTrack(track)) return
+            if (!isTrackByArtist(track.artist, cleanArtist)) return
+            if (songsById.containsKey(track.id)) return
+            val normTitle = normalizeTrackDedupKey(track.title)
+            if (normTitle.isNotBlank() && !seenTitleKeys.add(normTitle)) return
+            songsById[track.id] = track
+        }
+
+        coroutineScope {
+            val songsDeferred = async {
+                runCatching {
+                    queryWebRemixSearch(query = cleanArtist, params = SONGS_FILTER_PARAMS, limit = 60)
+                }
+            }
+            val artistMetaDeferred = async {
+                runCatching {
+                    queryWebRemixArtistMeta(cleanArtist)
+                }.getOrNull()
+            }
+
+            val songsRes = songsDeferred.await()
+            val songsErr = songsRes.exceptionOrNull()
+            if (songsErr is CancellationException) throw songsErr
+            if (songsErr != null) primaryError = songsErr
+
+            val artistMeta = artistMetaDeferred.await()
+            val hitRateOrPaymentGate = (songsErr as? YouTubeHttpException)?.statusCode in setOf(402, 429)
+
+            // If artist browse channel is verified for this exact artist, enrich with top songs from browse page
+            val browseSongs = if (artistMeta?.browseId?.isNotBlank() == true && !hitRateOrPaymentGate) {
+                runCatching {
+                    withTimeoutOrNull(4_000L) {
+                        queryWebRemixArtistBrowseSongs(
+                            browseId = artistMeta.browseId,
+                            artistName = cleanArtist,
+                            limit = 35
+                        )
+                    }
+                }.getOrNull().orEmpty()
+            } else {
+                emptyList()
+            }
+
+            browseSongs.forEach { addStrictArtistTrack(it) }
+            songsRes.getOrNull()?.forEach { addStrictArtistTrack(it) }
+
+            if (songsById.size < 8 && !hitRateOrPaymentGate) {
+                runCatching {
+                    queryWebRemixSearch(
+                        query = "$cleanArtist official audio",
+                        params = SONGS_FILTER_PARAMS,
+                        limit = 35
+                    )
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    if (primaryError == null) primaryError = err
+                }.getOrNull()?.forEach { addStrictArtistTrack(it) }
+            }
+
+            val tracks = songsById.values.take(limit)
+            val resolvedArt = artistMeta?.artworkUrl?.takeIf { it.isNotBlank() }
+                ?: tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty()
+            val subtitle = artistMeta?.subtitle.orEmpty()
+            val errorMessage = if (tracks.isEmpty() && primaryError != null) {
+                humanReadableSearchError(primaryError)
+            } else {
+                null
+            }
+
+            ArtistCatalogResult(
+                artistName = artistMeta?.displayName?.takeIf {
+                    it.isNotBlank() && isTrackByArtist(it, cleanArtist)
+                } ?: cleanArtist,
+                artworkUrl = resolvedArt,
+                subtitle = subtitle,
+                tracks = tracks,
+                errorMessage = errorMessage
+            )
+        }
     }
 
     suspend fun fetchDiscoveryCatalog(
@@ -2062,6 +2165,137 @@ class YouTubeMusicClient internal constructor(
         }
     }
 
+    private data class WebRemixArtistMeta(
+        val displayName: String,
+        val browseId: String,
+        val artworkUrl: String,
+        val subtitle: String
+    )
+
+    private fun postWebRemixEndpoint(path: String, payload: JSONObject): String {
+        val session = sessionManager.currentHeaderProfile()
+        val reqBuilder = Request.Builder()
+            .url("https://music.youtube.com/youtubei/v1/$path?prettyPrint=false")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .header("Content-Type", "application/json")
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .header("User-Agent", session.desktopUserAgent)
+            .header("Accept-Language", session.acceptLanguage)
+            .header("X-YouTube-Client-Name", "67")
+            .header("X-YouTube-Client-Version", WEB_REMIX_CLIENT_VERSION)
+
+        sessionManager.getOrFetchVisitorData(probeOkHttpClient)?.let { visitor ->
+            reqBuilder.header("X-Goog-Visitor-Id", visitor)
+        }
+
+        probeOkHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw YouTubeHttpException(
+                    response.code,
+                    "YouTube Music $path HTTP ${response.code}"
+                )
+            }
+            return response.body?.string().orEmpty()
+        }
+    }
+
+    private fun queryWebRemixArtistMeta(artistName: String): WebRemixArtistMeta? {
+        val clientObj = JSONObject()
+            .put("clientName", "WEB_REMIX")
+            .put("clientVersion", WEB_REMIX_CLIENT_VERSION)
+            .put("hl", "en")
+            .put("gl", "US")
+
+        val payload = JSONObject()
+            .put("context", JSONObject().put("client", clientObj))
+            .put("query", artistName)
+            .put("params", ARTISTS_FILTER_PARAMS)
+
+        val body = postWebRemixEndpoint("search", payload)
+        if (body.isBlank()) return null
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val renderers = mutableListOf<JSONObject>()
+        collectMusicListRenderers(root, renderers)
+
+        val normalizedTarget = normalizeArtistComparison(artistName)
+        var fallbackMatch: WebRemixArtistMeta? = null
+
+        for (renderer in renderers) {
+            val flexColumns = renderer.optJSONArray("flexColumns") ?: continue
+            val nameRuns = extractFlexColumnRuns(flexColumns.optJSONObject(0))
+            val candidateName = nameRuns.joinToString("") { it.first }.trim()
+            if (candidateName.isBlank()) continue
+
+            val browseId = renderer.optJSONObject("navigationEndpoint")
+                ?.optJSONObject("browseEndpoint")
+                ?.optString("browseId")
+                ?.trim()
+                .orEmpty()
+                .ifBlank {
+                    nameRuns.firstNotNullOfOrNull { it.second }.orEmpty().trim()
+                }
+
+            val subRuns = extractFlexColumnRuns(flexColumns.optJSONObject(1))
+            val subTokens = splitMetadataTokens(subRuns.map { it.first })
+                .filterNot { it.equals("Artist", ignoreCase = true) }
+            val subtitle = subTokens.firstOrNull().orEmpty()
+
+            val thumbnails = renderer.optJSONObject("thumbnail")
+                ?.optJSONObject("musicThumbnailRenderer")
+                ?.optJSONObject("thumbnail")
+                ?.optJSONArray("thumbnails")
+            val rawArt = if (thumbnails != null && thumbnails.length() > 0) {
+                thumbnails.optJSONObject(thumbnails.length() - 1)?.optString("url").orEmpty()
+            } else {
+                ""
+            }
+            val meta = WebRemixArtistMeta(
+                displayName = candidateName,
+                browseId = browseId,
+                artworkUrl = upscaleArtworkUrl(rawArt),
+                subtitle = subtitle
+            )
+            if (normalizeArtistComparison(candidateName) == normalizedTarget) {
+                return meta
+            }
+            if (fallbackMatch == null && isTrackByArtist(candidateName, artistName)) {
+                fallbackMatch = meta
+            }
+        }
+        return fallbackMatch
+    }
+
+    private fun queryWebRemixArtistBrowseSongs(
+        browseId: String,
+        artistName: String,
+        limit: Int
+    ): List<Track> {
+        val cleanBrowseId = browseId.trim()
+        if (cleanBrowseId.isBlank()) return emptyList()
+        val clientObj = JSONObject()
+            .put("clientName", "WEB_REMIX")
+            .put("clientVersion", WEB_REMIX_CLIENT_VERSION)
+            .put("hl", "en")
+            .put("gl", "US")
+
+        val payload = JSONObject()
+            .put("context", JSONObject().put("client", clientObj))
+            .put("browseId", cleanBrowseId)
+
+        val body = postWebRemixEndpoint("browse", payload)
+        return parseWebRemixSearchJson(body, queryHint = artistName)
+            .map { track ->
+                if (track.artist.equals("YouTube Music", ignoreCase = true) || track.artist.isBlank()) {
+                    track.copy(artist = artistName)
+                } else {
+                    track
+                }
+            }
+            .filter { isTrackByArtist(it.artist, artistName) }
+            .take(limit)
+    }
+
     private fun queryWebRemixNextRecommendations(
         videoId: String,
         limit: Int
@@ -2167,6 +2401,7 @@ class YouTubeMusicClient internal constructor(
         private const val WEB_REMIX_CLIENT_VERSION = "1.20260804.16.00"
         private const val WEB_CLIENT_VERSION = "2.20260805.01.00"
         private const val SONGS_FILTER_PARAMS = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
+        private const val ARTISTS_FILTER_PARAMS = "EgWKAQIgAWoMEAMQBBAJEAoQBRAV"
         private const val NEWPIPE_TIMEOUT_MS = 18_000L
         private const val WEB_CLIENT_TIMEOUT_MS = 10_000L
         private const val DEFAULT_CACHE_TTL_MS = 4L * 60L * 60L * 1000L
@@ -2846,11 +3081,53 @@ class YouTubeMusicClient internal constructor(
             "various artists"
         )
 
-        private val ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bx\b)\s*""", RegexOption.IGNORE_CASE)
+        private val PRIMARY_ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|;|\bfeat(?:\.|\b)|\bft(?:\.|\b)|\bfeaturing\b|\bwith\b|·|\|)\s*""", RegexOption.IGNORE_CASE)
+        private val ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|;|&|\bfeat(?:\.|\b)|\bft(?:\.|\b)|\bfeaturing\b|\bwith\b|\bx\b|×|·|\||/)\s*""", RegexOption.IGNORE_CASE)
         private val COMPILATION_TITLE_REGEX = Regex(
             """\b(\d+\s*hours?|full\s+album|jukebox|nonstop|non-stop|megamix|top\s+hits\s+\d{4}|best\s+songs\s+\d{4}|study\s+beats|sleep\s+music)\b""",
             RegexOption.IGNORE_CASE
         )
+
+        fun extractPrimaryArtistName(rawArtist: String): String {
+            val cleaned = rawArtist.trim()
+            if (cleaned.isBlank() || cleaned.lowercase() in LIKED_IGNORED_ARTISTS) return ""
+            val primary = cleaned.split(PRIMARY_ARTIST_SPLIT_REGEX).firstOrNull()?.trim().orEmpty()
+            return if (primary.isBlank() || primary.lowercase() in LIKED_IGNORED_ARTISTS) "" else primary
+        }
+
+        internal fun normalizeArtistComparison(raw: String): String {
+            return raw.trim()
+                .lowercase()
+                .replace(Regex("""\s+"""), " ")
+        }
+
+        private fun normalizeTrackDedupKey(rawTitle: String): String {
+            return rawTitle.lowercase()
+                .replace(Regex("""\([^)]*\)|\[[^\]]*\]"""), " ")
+                .replace(Regex("""[^a-z0-9\s]"""), "")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        }
+
+        fun isTrackByArtist(trackArtist: String, targetArtist: String): Boolean {
+            val normTrack = normalizeArtistComparison(trackArtist)
+            val normTarget = normalizeArtistComparison(targetArtist)
+            if (normTrack.isBlank() || normTarget.isBlank()) return false
+            if (normTrack in LIKED_IGNORED_ARTISTS || normTarget in LIKED_IGNORED_ARTISTS) return false
+            if (normTrack == normTarget) return true
+
+            val trackTokens = normTrack.split(ARTIST_SPLIT_REGEX)
+                .map { normalizeArtistComparison(it) }
+                .filter { it.isNotBlank() && it !in LIKED_IGNORED_ARTISTS }
+            if (normTarget in trackTokens) return true
+
+            val targetTokens = normTarget.split(ARTIST_SPLIT_REGEX)
+                .map { normalizeArtistComparison(it) }
+                .filter { it.isNotBlank() && it !in LIKED_IGNORED_ARTISTS }
+            if (targetTokens.isNotEmpty() && targetTokens.all { it in trackTokens }) return true
+
+            return false
+        }
 
         internal fun extractLikedArtistSeeds(likedTracks: List<Track>): List<String> {
             val seenLower = LinkedHashSet<String>()
@@ -2878,10 +3155,7 @@ class YouTubeMusicClient internal constructor(
         }
 
         internal fun artistMatchesSeed(trackArtist: String, likedArtist: String): Boolean {
-            val a = trackArtist.trim().lowercase()
-            val seed = likedArtist.trim().lowercase()
-            if (a.isBlank() || seed.isBlank()) return false
-            return a == seed || a.contains(seed) || seed.contains(a)
+            return isTrackByArtist(trackArtist, likedArtist)
         }
 
         internal fun rankLikedArtistRecommendations(

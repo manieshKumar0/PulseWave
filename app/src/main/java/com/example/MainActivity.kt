@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -162,6 +163,7 @@ import com.example.ui.components.ShareMusicSheet
 import com.example.ui.components.YouTubeSignInDialog
 import com.example.ui.components.defaultPulseRoomName
 import com.example.ui.components.dynamicAmbientGlow
+import com.example.ui.screens.ArtistScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ForYouScreen
 import com.example.ui.screens.LibraryScreen
@@ -194,6 +196,7 @@ import kotlin.math.sin
 @Serializable data object HomeTabsRoute
 @Serializable data class PulseRoomRoute(val roomId: String)
 @Serializable data object VisualizerStudioRoute
+@Serializable data class ArtistRoute(val artistName: String)
 
 private data class MainTabSpec(
     val label: String,
@@ -212,6 +215,7 @@ private data class SettingsPlaybackSnapshot(
 
 class MainActivity : ComponentActivity() {
     private val openNowPlayingSignal = mutableIntStateOf(0)
+    private var windowBackgroundDrawable: ColorDrawable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -222,7 +226,9 @@ class MainActivity : ComponentActivity() {
             ThemeMode.LIGHT -> false
             ThemeMode.SYSTEM -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         }
-        window.setBackgroundDrawable(ColorDrawable(if (initialIsDark) 0xFF222831.toInt() else 0xFFF5F7FC.toInt()))
+        val bgDrawable = ColorDrawable(if (initialIsDark) 0xFF222831.toInt() else 0xFFF5F7FC.toInt())
+        windowBackgroundDrawable = bgDrawable
+        window.setBackgroundDrawable(bgDrawable)
         enableEdgeToEdge(
             statusBarStyle = if (initialIsDark) {
                 SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -235,6 +241,10 @@ class MainActivity : ComponentActivity() {
                 SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
             }
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
         handlePlaybackIntent(intent)
 
         setContent {
@@ -278,6 +288,7 @@ class MainActivity : ComponentActivity() {
                         uid = uid,
                         isSignedIn = isSignedIn,
                         openNowPlayingSignal = openSignal,
+                        windowBackgroundDrawable = windowBackgroundDrawable,
                         onConsumeOpenNowPlaying = { openNowPlayingSignal.intValue = 0 },
                         onSignOutComplete = { skipAuthForGuest = false }
                     )
@@ -304,6 +315,7 @@ private fun AuthenticatedPulseApp(
     uid: String,
     isSignedIn: Boolean,
     openNowPlayingSignal: Int,
+    windowBackgroundDrawable: ColorDrawable?,
     onConsumeOpenNowPlaying: () -> Unit,
     onSignOutComplete: () -> Unit
 ) {
@@ -395,6 +407,7 @@ private fun AuthenticatedPulseApp(
     val hasMoreDiscovery by pulseViewModel.hasMoreDiscovery.collectAsStateWithLifecycle()
     val liveSonicDna by pulseViewModel.sonicDnaProfile.collectAsStateWithLifecycle()
     val libraryTracks by pulseViewModel.allLibraryTracks.collectAsStateWithLifecycle()
+    val artistPageState by pulseViewModel.artistPageState.collectAsStateWithLifecycle()
     val searchResults by pulseViewModel.searchResults.collectAsStateWithLifecycle()
     val isSearching by pulseViewModel.isSearching.collectAsStateWithLifecycle()
     val searchError by pulseViewModel.searchError.collectAsStateWithLifecycle()
@@ -561,17 +574,22 @@ private fun AuthenticatedPulseApp(
         val insetsController = hostActivity?.let {
             WindowCompat.getInsetsController(it.window, it.window.decorView)
         }
+        val targetBgColor = if (resolvedDark) 0xFF222831.toInt() else 0xFFF5F7FC.toInt()
+        if (resolvedDark) {
+            // Never keep a bright window background behind a Light -> Dark transition.
+            windowBackgroundDrawable?.color = targetBgColor
+        }
         val needsBarUpdate = insetsController != null &&
             (insetsController.isAppearanceLightStatusBars != !resolvedDark ||
                 insetsController.isAppearanceLightNavigationBars != !resolvedDark)
         if (needsBarUpdate) {
-            kotlinx.coroutines.delay(260L)
+            kotlinx.coroutines.delay(180L)
             insetsController.isAppearanceLightStatusBars = !resolvedDark
             insetsController.isAppearanceLightNavigationBars = !resolvedDark
-            kotlinx.coroutines.delay(320L)
-            hostActivity.window.setBackgroundDrawable(
-                ColorDrawable(if (resolvedDark) 0xFF222831.toInt() else 0xFFF5F7FC.toInt())
-            )
+        }
+        if (!resolvedDark) {
+            kotlinx.coroutines.delay(if (needsBarUpdate) 220L else 400L)
+            windowBackgroundDrawable?.color = targetBgColor
         }
     }
 
@@ -612,7 +630,19 @@ private fun AuthenticatedPulseApp(
             val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabItems.size })
             val isOnRoomRoute = currentDestination?.hasRoute(PulseRoomRoute::class) == true
             val isOnVisualizerRoute = currentDestination?.hasRoute(VisualizerStudioRoute::class) == true
-            val isOnSubRoute = isOnRoomRoute || isOnVisualizerRoute
+            val isOnArtistRoute = currentDestination?.hasRoute(ArtistRoute::class) == true
+            val isOnSubRoute = isOnRoomRoute || isOnVisualizerRoute || isOnArtistRoute
+            val hideMiniPlayer = isOnRoomRoute || isOnVisualizerRoute
+
+            fun openArtistPage(rawArtist: String) {
+                val primary = YouTubeMusicClient.extractPrimaryArtistName(rawArtist)
+                    .ifBlank { rawArtist.trim() }
+                if (primary.isBlank()) return
+                showNowPlaying = false
+                navController.navigate(ArtistRoute(primary)) {
+                    launchSingleTop = true
+                }
+            }
 
             fun selectTab(index: Int) {
                 if (isOnSubRoute) {
@@ -636,7 +666,7 @@ private fun AuthenticatedPulseApp(
                 selectTab(0)
             }
 
-            val hasFloatingMiniPlayer = activeTrack != null && !showNowPlaying && !isOnSubRoute
+            val hasFloatingMiniPlayer = activeTrack != null && !showNowPlaying && !hideMiniPlayer
             val canUseBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             val backdropGraphicsLayer = rememberGraphicsLayer()
             var contentOriginInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -1043,7 +1073,8 @@ private fun AuthenticatedPulseApp(
                                                     else pendingSignInFeature = "sharing tracks"
                                                 },
                                                 onRecordDwell = { track, dwell -> pulseViewModel.recordFeedCardDwell(track, dwell) },
-                                                onDismissDiscoveryTrack = { track -> pulseViewModel.dismissDiscoveryTrack(track) }
+                                                onDismissDiscoveryTrack = { track -> pulseViewModel.dismissDiscoveryTrack(track) },
+                                                onArtistClick = { openArtistPage(it) }
                                             )
 
                                             1 -> LibraryScreen(
@@ -1083,7 +1114,8 @@ private fun AuthenticatedPulseApp(
                                                 },
                                                 onAddActiveTrackToPlaylist = { pl, t -> socialViewModel?.addTrackToPlaylist(pl, t) },
                                                 onUpvotePlaylistTrack = { pl, tid -> socialViewModel?.upvotePlaylistTrack(pl, tid) },
-                                                onRemovePlaylistTrack = { pl, tid -> socialViewModel?.removeTrackFromPlaylist(pl, tid) }
+                                                onRemovePlaylistTrack = { pl, tid -> socialViewModel?.removeTrackFromPlaylist(pl, tid) },
+                                                onArtistClick = { openArtistPage(it) }
                                             )
 
                                             2 -> if (!isSignedIn || socialViewModel == null) {
@@ -1145,7 +1177,8 @@ private fun AuthenticatedPulseApp(
                                                         socialViewModel.joinAndObservePulseRoom(room) {
                                                             navController.navigate(PulseRoomRoute(room.id))
                                                         }
-                                                    }
+                                                    },
+                                                    onArtistClick = { openArtistPage(it) }
                                                 )
                                             }
 
@@ -1234,7 +1267,43 @@ private fun AuthenticatedPulseApp(
                                     onToggleHostPlayPause = { pulseViewModel.playbackController.togglePlayPause() },
                                     onEnqueueTrack = { track -> socialViewModel?.enqueueRoomTrack(route.roomId, track) },
                                     onRemoveQueueItem = { item -> socialViewModel?.removeRoomQueueItem(route.roomId, item.id) },
-                                    onSendReaction = { emoji -> socialViewModel?.sendRoomReaction(route.roomId, emoji) }
+                                    onSendReaction = { emoji -> socialViewModel?.sendRoomReaction(route.roomId, emoji) },
+                                    onArtistClick = { openArtistPage(it) }
+                                )
+                            }
+
+                            composable<ArtistRoute> { entry ->
+                                val route = entry.toRoute<ArtistRoute>()
+                                LaunchedEffect(route.artistName) {
+                                    pulseViewModel.openArtistPage(route.artistName)
+                                }
+                                ArtistScreen(
+                                    artistName = route.artistName,
+                                    state = artistPageState,
+                                    activeTrackId = activeTrack?.id,
+                                    isPlaying = isPlaying,
+                                    hasActiveTrack = activeTrack != null,
+                                    downloadProgress = downloadProgress,
+                                    offlineMode = settings.offlineMode,
+                                    onBack = { navController.popBackStack() },
+                                    onRefresh = { pulseViewModel.openArtistPage(route.artistName, forceRefresh = true) },
+                                    onPlayTrack = { track, queue ->
+                                        pulseViewModel.playTrack(track, queue)
+                                        socialViewModel?.syncTrackBookmark(track, track.isLiked)
+                                    },
+                                    onToggleLike = { track ->
+                                        pulseViewModel.toggleLikeTrack(track)
+                                        socialViewModel?.syncTrackBookmark(track, !track.isLiked)
+                                    },
+                                    onDownloadClick = { track ->
+                                        if (track.isDownloaded) pulseViewModel.removeOfflineTrack(track)
+                                        else pulseViewModel.downloadTrackOffline(track)
+                                    },
+                                    onShareClick = { track ->
+                                        if (isSignedIn) shareTargetTrack = track
+                                        else pendingSignInFeature = "sharing tracks"
+                                    },
+                                    onArtistClick = { openArtistPage(it) }
                                 )
                             }
 
@@ -1258,11 +1327,12 @@ private fun AuthenticatedPulseApp(
                         }
 
                         // Measurement anchor marking the exact MiniPlayer slot above the navigation bar
-                        if (activeTrack != null && !isOnSubRoute) {
+                        if (activeTrack != null && !hideMiniPlayer) {
                             val anchorHeightDp = with(density) { miniMeasuredHeightPx.toDp() }
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
+                                    .then(if (isOnArtistRoute) Modifier.navigationBarsPadding() else Modifier)
                                     .padding(bottom = innerPadding.calculateBottomPadding())
                                     .padding(horizontal = 16.dp, vertical = 6.dp)
                                     .widthIn(max = 590.dp)
@@ -1327,7 +1397,7 @@ private fun AuthenticatedPulseApp(
 
             if (activeTrack != null && rootWidthPx > 0f && rootHeightPx > 0f) {
                 val t = morphProgress.value.coerceIn(0f, 1f)
-                val shouldRenderUnifiedCard = showNowPlaying || t > 0.005f || !isOnSubRoute
+                val shouldRenderUnifiedCard = showNowPlaying || t > 0.005f || !hideMiniPlayer
 
                 if (shouldRenderUnifiedCard) {
                     val fallbackWidth = (rootWidthPx - with(density) { 32.dp.toPx() })
@@ -1363,7 +1433,7 @@ private fun AuthenticatedPulseApp(
                     } else {
                         0f
                     }
-                    val subRouteFadeAlpha = if (isOnSubRoute && !showNowPlaying) t else 1f
+                    val subRouteFadeAlpha = if (hideMiniPlayer && !showNowPlaying) t else 1f
                     val isDocked = t <= 0.005f && !showNowPlaying
 
                     val cardWidthDp = with(density) { cardWidthPx.toDp() }
@@ -1535,7 +1605,8 @@ private fun AuthenticatedPulseApp(
                                     onOpenVisualizerSettings = {
                                         showNowPlaying = false
                                         navController.navigate(VisualizerStudioRoute)
-                                    }
+                                    },
+                                    onArtistClick = { openArtistPage(it) }
                                 )
                             }
 
@@ -1552,7 +1623,7 @@ private fun AuthenticatedPulseApp(
                             }
                         }
 
-                        if (miniContentAlpha > 0.01f && (!isOnSubRoute || isDocked)) {
+                        if (miniContentAlpha > 0.01f && (!hideMiniPlayer || isDocked)) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1570,6 +1641,7 @@ private fun AuthenticatedPulseApp(
                                     onTogglePlay = { pulseViewModel.playbackController.togglePlayPause() },
                                     onSkipNext = { pulseViewModel.playbackController.skipNext() },
                                     onOpenNowPlaying = { showNowPlaying = true },
+                                    onArtistClick = { openArtistPage(it) },
                                     backdropLayer = backdropGraphicsLayer,
                                     backdropOriginInRoot = contentOriginInRoot,
                                     enableBackdropBlur = canUseBackdropBlur && !isExpandedScreen && !isOnSubRoute
@@ -1643,6 +1715,7 @@ private fun LiveMiniPlayerOverlay(
     onTogglePlay: () -> Unit,
     onSkipNext: () -> Unit,
     onOpenNowPlaying: () -> Unit,
+    onArtistClick: ((String) -> Unit)? = null,
     backdropLayer: androidx.compose.ui.graphics.layer.GraphicsLayer? = null,
     backdropOriginInRoot: Offset = Offset.Zero,
     enableBackdropBlur: Boolean = false,
@@ -1668,6 +1741,7 @@ private fun LiveMiniPlayerOverlay(
         onSkipNext = onSkipNext,
         onOpenNowPlaying = onOpenNowPlaying,
         modifier = modifier,
+        onArtistClick = onArtistClick,
         backdropLayer = backdropLayer,
         backdropOriginInRoot = backdropOriginInRoot,
         enableBackdropBlur = enableBackdropBlur,

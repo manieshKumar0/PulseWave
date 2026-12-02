@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -50,6 +51,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +61,7 @@ import com.example.data.model.RoomQueueItemDoc
 import com.example.data.model.RoomReactionDoc
 import com.example.data.model.SoundscapePreset
 import com.example.data.model.Track
+import com.example.data.remote.YouTubeMusicClient
 import com.example.media.PlaybackUiState
 import com.example.ui.components.BeatReactiveWaveformCanvas
 import com.example.ui.components.ObsidianGlassCard
@@ -86,6 +89,7 @@ fun PulseRoomScreen(
     onEnqueueTrack: (Track) -> Unit,
     onRemoveQueueItem: (RoomQueueItemDoc) -> Unit = {},
     onSendReaction: (String) -> Unit,
+    onArtistClick: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isHost = room?.hostUid == currentUserId
@@ -216,10 +220,20 @@ fun PulseRoomScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val rawRoomArtist = room?.artist ?: playbackState.currentTrack?.artist ?: ""
+                            val clickableRoomArtist = YouTubeMusicClient.extractPrimaryArtistName(rawRoomArtist)
                             Text(
-                                text = room?.artist ?: playbackState.currentTrack?.artist ?: "",
+                                text = rawRoomArtist,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = if (clickableRoomArtist.isNotBlank()) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onArtistClick(clickableRoomArtist) }
+                                        .padding(vertical = 2.dp, horizontal = 2.dp)
+                                } else {
+                                    Modifier
+                                }
                             )
                         }
                     }

@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +71,7 @@ import com.example.data.model.DiscoveryFeedBundle
 import com.example.data.model.RecommendedPick
 import com.example.data.model.Track
 import com.example.data.model.TrackSourceType
+import com.example.data.remote.YouTubeMusicClient
 import com.example.domain.RecommendationEngine
 import com.example.ui.components.MosaicTileSpecs
 import com.example.ui.components.MusicMosaicDarkSection
@@ -105,6 +107,7 @@ fun ForYouScreen(
     onShareClick: (Track) -> Unit,
     onRecordDwell: (Track, Long) -> Unit,
     onDismissDiscoveryTrack: (Track) -> Unit = {},
+    onArtistClick: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val verticalListState = rememberLazyListState()
@@ -393,6 +396,7 @@ fun ForYouScreen(
                                     isActive = pick.track.id == activeTrackId,
                                     onPlay = { onPlayTrack(pick.track, allQueue) },
                                     onShare = { onShareClick(pick.track) },
+                                    onArtistClick = onArtistClick,
                                     onRecordDwell = { dwell -> onRecordDwell(pick.track, dwell) }
                                 )
                             }
@@ -423,7 +427,8 @@ fun ForYouScreen(
                                     onPlay = { onPlayTrack(pick.track, allQueue) },
                                     onToggleLike = { onToggleLike(pick.track) },
                                     onDownloadClick = { onDownloadClick(pick.track) },
-                                    onShareClick = { onShareClick(pick.track) }
+                                    onShareClick = { onShareClick(pick.track) },
+                                    onArtistClick = onArtistClick
                                 )
                             }
                         }
@@ -494,6 +499,7 @@ private fun HeroRecommendationCard(
     isActive: Boolean,
     onPlay: () -> Unit,
     onShare: () -> Unit,
+    onArtistClick: (String) -> Unit,
     onRecordDwell: (Long) -> Unit
 ) {
     DisposableEffect(pick.track.id) {
@@ -546,13 +552,38 @@ private fun HeroRecommendationCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "${pick.track.artist} · ${pick.track.genre}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                val heroArtist = YouTubeMusicClient.extractPrimaryArtistName(pick.track.artist)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = pick.track.artist,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (heroArtist.isNotBlank()) {
+                            Modifier
+                                .weight(1f, fill = false)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onArtistClick(heroArtist) }
+                                .padding(vertical = 2.dp, horizontal = 2.dp)
+                                .testTag("hero_artist_${pick.track.id}")
+                        } else {
+                            Modifier.weight(1f, fill = false)
+                        }
+                    )
+                    if (pick.track.genre.isNotBlank()) {
+                        Text(
+                            text = " · ${pick.track.genre}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             Row(

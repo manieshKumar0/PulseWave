@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -102,7 +101,9 @@ import com.example.ui.components.PulseScreenHeader
 import com.example.ui.components.VisualizerStyle
 import com.example.ui.theme.LocalThemeLightFraction
 import com.example.ui.theme.MintElectric
+import com.example.ui.theme.THEME_TRANSITION_DURATION_MS
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.ThemeTransitionEasing
 import com.example.ui.theme.UltravioletPulse
 import kotlin.math.PI
 import kotlin.math.cos
@@ -501,8 +502,18 @@ fun SettingsScreen(
                             AnimatedContent(
                                 targetState = isDarkTheme,
                                 transitionSpec = {
-                                    (fadeIn(tween(340, easing = FastOutSlowInEasing)) + scaleIn(initialScale = 0.84f, animationSpec = tween(340, easing = FastOutSlowInEasing)))
-                                        .togetherWith(fadeOut(tween(240, easing = FastOutSlowInEasing)) + scaleOut(targetScale = 0.84f, animationSpec = tween(240, easing = FastOutSlowInEasing)))
+                                    (fadeIn(tween(THEME_TRANSITION_DURATION_MS, easing = ThemeTransitionEasing)) +
+                                        scaleIn(
+                                            initialScale = 0.84f,
+                                            animationSpec = tween(THEME_TRANSITION_DURATION_MS, easing = ThemeTransitionEasing)
+                                        ))
+                                        .togetherWith(
+                                            fadeOut(tween(THEME_TRANSITION_DURATION_MS / 2, easing = ThemeTransitionEasing)) +
+                                                scaleOut(
+                                                    targetScale = 0.84f,
+                                                    animationSpec = tween(THEME_TRANSITION_DURATION_MS / 2, easing = ThemeTransitionEasing)
+                                                )
+                                        )
                                 },
                                 label = "settings_theme_icon_anim"
                             ) { dark ->
@@ -774,7 +785,7 @@ private fun CelestialThemeToggle(
 
     val darkProgress by animateFloatAsState(
         targetValue = if (visualDark) 1f else 0f,
-        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = THEME_TRANSITION_DURATION_MS, easing = ThemeTransitionEasing),
         label = "celestial_dark_progress"
     )
 

@@ -78,6 +78,7 @@ import com.example.data.model.PulseRoomDoc
 import com.example.data.model.SonicDnaProfile
 import com.example.data.model.Track
 import com.example.data.model.UserProfile
+import com.example.data.remote.YouTubeMusicClient
 import com.example.ui.components.CreatePulseRoomDialog
 import com.example.ui.components.GoogleSignInGateCard
 import com.example.ui.components.ObsidianGlassCard
@@ -170,6 +171,7 @@ fun SocialHubScreen(
     onSendDm: (UserProfile, String, Track?, String, String) -> Unit,
     onCreatePulseRoom: (String, String, Track) -> Unit,
     onJoinPulseRoom: (PulseRoomDoc) -> Unit,
+    onArtistClick: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -229,7 +231,8 @@ fun SocialHubScreen(
                 onOpenComments = { post ->
                     onOpenPostComments(post.id)
                     commentSheetPost = post
-                }
+                },
+                onArtistClick = onArtistClick
             )
             1 -> FriendsAndDnaTab(
                 mySonicDna = mySonicDna,
@@ -275,7 +278,8 @@ fun SocialHubScreen(
                     onOpenConversation(conv.id)
                 },
                 onPlayTrack = onPlayTrack,
-                onSendDm = onSendDm
+                onSendDm = onSendDm,
+                onArtistClick = onArtistClick
             )
             3 -> PulseRoomsTab(
                 activeRoomsState = activeRoomsState,
@@ -374,7 +378,8 @@ private fun FeedTab(
     onPublishPost: (Track, String, String, String) -> Unit,
     onPlayTrack: (Track) -> Unit,
     onTogglePostLike: (FeedPostDoc) -> Unit,
-    onOpenComments: (FeedPostDoc) -> Unit
+    onOpenComments: (FeedPostDoc) -> Unit,
+    onArtistClick: (String) -> Unit
 ) {
     var caption by remember { mutableStateOf("") }
     var lyricQuote by remember { mutableStateOf("") }
@@ -558,7 +563,21 @@ private fun FeedTab(
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(post.trackTitle, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(post.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                            val postArtist = YouTubeMusicClient.extractPrimaryArtistName(post.artist)
+                                            Text(
+                                                text = post.artist,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                modifier = if (postArtist.isNotBlank()) {
+                                                    Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable { onArtistClick(postArtist) }
+                                                        .padding(vertical = 2.dp, horizontal = 2.dp)
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                         }
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = "Play ${post.trackTitle}", tint = MaterialTheme.colorScheme.primary)
                                     }
@@ -812,7 +831,8 @@ private fun MessagesTab(
     onSelectPartner: (UserProfile) -> Unit,
     onSelectConversation: (ConversationDoc) -> Unit,
     onPlayTrack: (Track) -> Unit,
-    onSendDm: (UserProfile, String, Track?, String, String) -> Unit
+    onSendDm: (UserProfile, String, Track?, String, String) -> Unit,
+    onArtistClick: (String) -> Unit
 ) {
     var messageInput by remember { mutableStateOf("") }
     var attachTrack by remember { mutableStateOf(false) }
@@ -944,7 +964,21 @@ private fun MessagesTab(
                                                 Spacer(Modifier.width(10.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(msg.attachedTitle, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                                                    Text(msg.attachedSubtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                                    val dmArtist = YouTubeMusicClient.extractPrimaryArtistName(msg.attachedSubtitle)
+                                                    Text(
+                                                        text = msg.attachedSubtitle,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        modifier = if (dmArtist.isNotBlank()) {
+                                                            Modifier
+                                                                .clip(RoundedCornerShape(6.dp))
+                                                                .clickable { onArtistClick(dmArtist) }
+                                                                .padding(vertical = 2.dp, horizontal = 2.dp)
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
                                                 }
                                                 Icon(Icons.Rounded.PlayArrow, contentDescription = "Play shared track", tint = MaterialTheme.colorScheme.primary)
                                             }

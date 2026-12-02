@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.BitmapLoader
@@ -67,7 +68,7 @@ internal class CoilBitmapLoader(context: Context) : BitmapLoader {
                 val bitmap = when {
                     drawable is BitmapDrawable && drawable.bitmap != null -> {
                         val raw = drawable.bitmap
-                        if (raw.config == Bitmap.Config.HARDWARE) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && raw.config == Bitmap.Config.HARDWARE) {
                             raw.copy(Bitmap.Config.ARGB_8888, false)
                         } else {
                             raw
@@ -104,7 +105,9 @@ internal class CoilBitmapLoader(context: Context) : BitmapLoader {
     private fun fallbackLogoBitmap(): Bitmap? {
         return try {
             val drawable = ContextCompat.getDrawable(appContext, R.drawable.ic_pulsewave_logo) ?: return null
-            if (drawable is BitmapDrawable && drawable.bitmap != null && drawable.bitmap.config != Bitmap.Config.HARDWARE) {
+            val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                (drawable as? BitmapDrawable)?.bitmap?.config == Bitmap.Config.HARDWARE
+            if (drawable is BitmapDrawable && drawable.bitmap != null && !isHardware) {
                 return drawable.bitmap
             }
             val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 256

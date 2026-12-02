@@ -355,6 +355,7 @@ class PulseMediaService : MediaSessionService() {
         )
     }
 
+    @OptIn(UnstableApi::class)
     private fun attachAudioEffects(audioSessionId: Int) {
         if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return
         releaseEffects()

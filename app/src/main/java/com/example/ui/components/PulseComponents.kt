@@ -131,6 +131,7 @@ import com.example.data.model.CollaborativePlaylistDoc
 import com.example.data.model.Track
 import com.example.data.model.TrackSourceType
 import com.example.data.model.UserProfile
+import com.example.data.remote.YouTubeMusicClient
 import com.example.media.AudioSpectrumBus
 import com.example.media.AudioVisualizerFrame
 import com.example.ui.theme.CoralWave
@@ -351,6 +352,7 @@ fun MiniPlayerBar(
     onSkipNext: () -> Unit,
     onOpenNowPlaying: () -> Unit,
     modifier: Modifier = Modifier,
+    onArtistClick: ((String) -> Unit)? = null,
     backdropLayer: GraphicsLayer? = null,
     backdropOriginInRoot: Offset = Offset.Zero,
     enableBackdropBlur: Boolean = false,
@@ -646,12 +648,22 @@ fun MiniPlayerBar(
                             color = primaryColor
                         )
                         Spacer(Modifier.width(5.dp))
+                        val clickableMiniArtist = YouTubeMusicClient.extractPrimaryArtistName(track.artist)
                         Text(
                             text = track.artist,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (onArtistClick != null && clickableMiniArtist.isNotBlank()) {
+                                Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onArtistClick(clickableMiniArtist) }
+                                    .padding(horizontal = 2.dp, vertical = 1.dp)
+                                    .testTag("mini_player_artist_button")
+                            } else {
+                                Modifier
+                            }
                         )
                     }
                 }
@@ -749,7 +761,7 @@ fun MiniPlayerBar(
 }
 
 @Composable
-private fun MiniWaveformBars(
+fun MiniWaveformBars(
     isPlaying: Boolean,
     positionMs: Long,
     bpm: Int,
@@ -853,6 +865,7 @@ fun TrackRowItem(
     onDownloadClick: () -> Unit,
     onShareClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onArtistClick: ((String) -> Unit)? = null,
     showLikeButton: Boolean = true,
     showDownloadButton: Boolean = true
 ) {
@@ -885,12 +898,22 @@ fun TrackRowItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val clickableArtist = YouTubeMusicClient.extractPrimaryArtistName(track.artist)
                 Text(
                     text = track.artist,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (onArtistClick != null && clickableArtist.isNotBlank()) {
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onArtistClick(clickableArtist) }
+                            .padding(vertical = 2.dp, horizontal = 2.dp)
+                            .testTag("track_artist_${track.id}")
+                    } else {
+                        Modifier
+                    }
                 )
                 val badgeText = track.genre.trim()
                 if (badgeText.isNotEmpty() || track.isDownloaded || track.sourceType == TrackSourceType.CLOUD_SAF) {

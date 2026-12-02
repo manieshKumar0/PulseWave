@@ -114,6 +114,7 @@ import com.example.data.model.CollaborativePlaylistDoc
 import com.example.data.model.SyncedTrackDoc
 import com.example.data.model.Track
 import com.example.data.model.TrackSourceType
+import com.example.data.remote.YouTubeMusicClient
 import com.example.domain.SafMusicImporter
 import com.example.ui.components.GoogleSignInGateCard
 import com.example.ui.components.ObsidianGlassCard
@@ -158,6 +159,7 @@ fun LibraryScreen(
     onAddActiveTrackToPlaylist: (CollaborativePlaylistDoc, Track) -> Unit,
     onUpvotePlaylistTrack: (CollaborativePlaylistDoc, String) -> Unit,
     onRemovePlaylistTrack: (CollaborativePlaylistDoc, String) -> Unit = { _, _ -> },
+    onArtistClick: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -454,7 +456,8 @@ fun LibraryScreen(
                                     if (activeTrack != null) onAddActiveTrackToPlaylist(playlist, activeTrack)
                                 },
                                 onUpvoteTrack = { tid -> onUpvotePlaylistTrack(playlist, tid) },
-                                onRemoveTrack = { tid -> onRemovePlaylistTrack(playlist, tid) }
+                                onRemoveTrack = { tid -> onRemovePlaylistTrack(playlist, tid) },
+                                onArtistClick = onArtistClick
                             )
                         }
                     }
@@ -802,7 +805,8 @@ fun LibraryScreen(
                         onPlay = { onPlayTrack(track, filteredTracks) },
                         onToggleLike = { onToggleLike(track) },
                         onDownloadClick = { onDownloadClick(track) },
-                        onShareClick = { onShareClick(track) }
+                        onShareClick = { onShareClick(track) },
+                        onArtistClick = onArtistClick
                     )
                 }
                 if (displayedTracks.size < filteredTracks.size) {
@@ -885,7 +889,8 @@ private fun CollaborativePlaylistCard(
     onPlayPlaylistTrack: (com.example.data.model.PlaylistTrackItemMap) -> Unit,
     onAddActiveTrack: () -> Unit,
     onUpvoteTrack: (String) -> Unit,
-    onRemoveTrack: (String) -> Unit
+    onRemoveTrack: (String) -> Unit,
+    onArtistClick: (String) -> Unit = {}
 ) {
     val parsed = remember(playlist.trackItems) {
         playlist.parsedTracks().sortedByDescending { it.upvotes }
@@ -973,12 +978,21 @@ private fun CollaborativePlaylistCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val playlistArtist = YouTubeMusicClient.extractPrimaryArtistName(item.artist)
                                 Text(
                                     text = item.artist,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (playlistArtist.isNotBlank()) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { onArtistClick(playlistArtist) }
+                                            .padding(vertical = 2.dp, horizontal = 2.dp)
+                                    } else {
+                                        Modifier
+                                    }
                                 )
                             }
                             TextButton(

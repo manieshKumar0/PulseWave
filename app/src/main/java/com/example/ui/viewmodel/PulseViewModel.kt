@@ -55,6 +55,15 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+data class ArtistPageUiState(
+    val artistName: String = "",
+    val artworkUrl: String = "",
+    val subtitle: String = "",
+    val tracks: List<Track> = emptyList(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+)
+
 class PulseViewModel(
     private val appContext: Context,
     private val libraryRepo: LocalLibraryRepository,
@@ -158,6 +167,9 @@ class PulseViewModel(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    private val _artistPageState = MutableStateFlow(ArtistPageUiState())
+    val artistPageState: StateFlow<ArtistPageUiState> = _artistPageState.asStateFlow()
+
     private var lastLoadedTrackId: String? = null
     private var lastReportedError: String? = null
     private var isNowPlayingOpen: Boolean = false
@@ -170,6 +182,9 @@ class PulseViewModel(
     private val dismissedDiscoveryIds = mutableSetOf<String>()
     private val searchSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private var searchJob: Job? = null
+    private val artistLoadSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private var artistLoadJob: Job? = null
+    private val artistCatalogCache = LinkedHashMap<String, ArtistPageUiState>()
     private var likedRecsJob: Job? = null
     private var heroLoadMoreJob: Job? = null
     private var discoveryLoadMoreJob: Job? = null
@@ -887,6 +902,126 @@ class PulseViewModel(
         }
     }
 
+    fun openArtistPage(rawArtistName: String, forceRefresh: Boolean = false) {
+        val resolvedArtist = YouTubeMusicClient.extractPrimaryArtistName(rawArtistName)
+            .ifBlank { rawArtistName.trim() }
+        if (resolvedArtist.isBlank()) return
+
+        val cacheKey = resolvedArtist.lowercase()
+        val seq = artistLoadSeq.incrementAndGet()
+        artistLoadJob?.cancel()
+
+        artistLoadJob = viewModelScope.launch {
+            val isOffline = settings.value.offlineMode
+            val discoveryTracks = (_discoveryState.value as? UiState.Success)?.data?.let { bundle ->
+                (bundle.heroPicks.map { it.track } +
+                    bundle.replayPicks.map { it.track } +
+                    bundle.explorePicks.map { it.track } +
+                    bundle.youtubeLikedRecs)
+            }.orEmpty()
+            val dbSnapshot = libraryRepo.getAllTracksSnapshot()
+            val savedById = (allLibraryTracks.value + dbSnapshot).associateBy { it.id }
+
+            val localMatches = (allLibraryTracks.value + dbSnapshot + discoveryTracks)
+                .asSequence()
+                .filter { track ->
+                    val offlineOk = !isOffline ||
+                        track.isDownloaded ||
+                        track.sourceType == TrackSourceType.LOCAL_SAF ||
+                        track.sourceType == TrackSourceType.CLOUD_SAF
+                    offlineOk && YouTubeMusicClient.isTrackByArtist(track.artist, resolvedArtist)
+                }
+                .distinctBy { it.id }
+                .map { mergeSavedFlags(it, savedById[it.id]) }
+                .toList()
+
+            val cached = if (!forceRefresh) artistCatalogCache[cacheKey] else null
+            if (cached != null && !isOffline && cached.tracks.isNotEmpty()) {
+                val mergedCached = (cached.tracks + localMatches)
+                    .distinctBy { it.id }
+                    .map { mergeSavedFlags(it, savedById[it.id]) }
+                if (seq == artistLoadSeq.get()) {
+                    _artistPageState.value = cached.copy(
+                        tracks = mergedCached,
+                        isLoading = false,
+                        errorMessage = null
+                    )
+                }
+                return@launch
+            }
+
+            if (isOffline) {
+                if (seq == artistLoadSeq.get()) {
+                    _artistPageState.value = ArtistPageUiState(
+                        artistName = resolvedArtist,
+                        artworkUrl = localMatches.firstOrNull { it.displayArtworkUri.isNotBlank() }?.displayArtworkUri.orEmpty(),
+                        subtitle = "Offline Vault",
+                        tracks = localMatches,
+                        isLoading = false,
+                        errorMessage = null
+                    )
+                }
+                return@launch
+            }
+
+            if (seq == artistLoadSeq.get()) {
+                _artistPageState.value = ArtistPageUiState(
+                    artistName = resolvedArtist,
+                    artworkUrl = cached?.artworkUrl?.takeIf { it.isNotBlank() }
+                        ?: localMatches.firstOrNull { it.displayArtworkUri.isNotBlank() }?.displayArtworkUri.orEmpty(),
+                    subtitle = cached?.subtitle.orEmpty(),
+                    tracks = localMatches,
+                    isLoading = true,
+                    errorMessage = null
+                )
+            }
+
+            val catalog = try {
+                youTubeClient.fetchArtistCatalog(resolvedArtist, limit = 45)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("PulseVM", "Artist catalog load failed for $resolvedArtist: ${e.message}")
+                com.example.data.remote.ArtistCatalogResult(
+                    artistName = resolvedArtist,
+                    errorMessage = YouTubeMusicClient.humanReadableSearchError(e)
+                )
+            }
+
+            val latestSaved = (allLibraryTracks.value + libraryRepo.getAllTracksSnapshot()).associateBy { it.id }
+            val offlineFirstLocal = localMatches.filter {
+                it.isDownloaded ||
+                    it.sourceType == TrackSourceType.LOCAL_SAF ||
+                    it.sourceType == TrackSourceType.CLOUD_SAF
+            }
+            val strictRemote = catalog.tracks.filter {
+                YouTubeMusicClient.isTrackByArtist(it.artist, resolvedArtist)
+            }
+            val mergedTracks = (offlineFirstLocal + strictRemote + localMatches)
+                .distinctBy { it.id }
+                .map { mergeSavedFlags(it, latestSaved[it.id]) }
+
+            val resolvedArt = catalog.artworkUrl.takeIf { it.isNotBlank() }
+                ?: mergedTracks.firstOrNull { it.displayArtworkUri.isNotBlank() }?.displayArtworkUri.orEmpty()
+
+            val nextState = ArtistPageUiState(
+                artistName = catalog.artistName.ifBlank { resolvedArtist },
+                artworkUrl = resolvedArt,
+                subtitle = catalog.subtitle,
+                tracks = mergedTracks,
+                isLoading = false,
+                errorMessage = if (mergedTracks.isEmpty()) catalog.errorMessage else null
+            )
+
+            if (mergedTracks.isNotEmpty()) {
+                artistCatalogCache[cacheKey] = nextState
+            }
+            if (seq == artistLoadSeq.get()) {
+                _artistPageState.value = nextState
+            }
+        }
+    }
+
     fun playTrack(track: Track, queue: List<Track> = allLibraryTracks.value) {
         startPlaybackInternal(track, queue)
     }
@@ -1006,6 +1141,15 @@ class PulseViewModel(
         }
         _searchResults.update { list ->
             list.map { if (it.id == updated.id) updated else it }
+        }
+        _artistPageState.update { state ->
+            if (state.tracks.any { it.id == updated.id }) {
+                state.copy(
+                    tracks = state.tracks.map { if (it.id == updated.id) updated else it }
+                )
+            } else {
+                state
+            }
         }
         _discoveryState.update { state ->
             if (state is UiState.Success) {

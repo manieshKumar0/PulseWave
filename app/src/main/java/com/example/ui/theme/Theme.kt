@@ -3,7 +3,7 @@ package com.example.ui.theme
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,20 +19,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp as lerpFloat
 
 val LocalThemeLightFraction = compositionLocalOf { 0f }
 
-private const val THEME_TRANSITION_DURATION_MS = 550
+const val THEME_TRANSITION_DURATION_MS = 280
+val ThemeTransitionEasing = CubicBezierEasing(0.20f, 0.74f, 0.30f, 1f)
 
 enum class ThemeMode(val label: String) {
     DARK("Obsidian Dark"),
@@ -40,11 +36,12 @@ enum class ThemeMode(val label: String) {
     SYSTEM("System Auto")
 }
 
-private val PulseDarkColorScheme = darkColorScheme(
+internal val PulseDarkColorScheme = darkColorScheme(
     primary = DarkSandPrimary,
     onPrimary = ObsidianBg,
     primaryContainer = DarkSlateContainer,
     onPrimaryContainer = Color.White,
+    inversePrimary = MintLightPrimary,
     secondary = DarkTaupeSecondary,
     onSecondary = ObsidianBg,
     secondaryContainer = ObsidianSurfaceVariant,
@@ -57,16 +54,29 @@ private val PulseDarkColorScheme = darkColorScheme(
     onSurface = ObsidianTextPrimary,
     surfaceVariant = ObsidianSurfaceVariant,
     onSurfaceVariant = ObsidianTextSecondary,
+    surfaceTint = DarkSandPrimary,
+    inverseSurface = FrostedBg,
+    inverseOnSurface = FrostedTextPrimary,
+    surfaceBright = DarkSlateContainer,
+    surfaceDim = ObsidianBg,
+    surfaceContainerLowest = ObsidianBg,
+    surfaceContainerLow = Color(0xFF282E37),
+    surfaceContainer = ObsidianSurfaceVariant,
+    surfaceContainerHigh = ObsidianSurface,
+    surfaceContainerHighest = DarkSlateContainer,
     outline = ObsidianBorder,
+    outlineVariant = Color(0xFF4F545B),
+    scrim = Color.Black,
     error = ErrorRed,
     onError = Color.White
 )
 
-private val PulseLightColorScheme = lightColorScheme(
+internal val PulseLightColorScheme = lightColorScheme(
     primary = MintLightPrimary,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFD0F7EE),
     onPrimaryContainer = Color(0xFF00382F),
+    inversePrimary = DarkSandPrimary,
     secondary = UltravioletLightSecondary,
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFEDE9FE),
@@ -79,7 +89,19 @@ private val PulseLightColorScheme = lightColorScheme(
     onSurface = FrostedTextPrimary,
     surfaceVariant = FrostedSurfaceVariant,
     onSurfaceVariant = FrostedTextSecondary,
+    surfaceTint = MintLightPrimary,
+    inverseSurface = ObsidianBg,
+    inverseOnSurface = ObsidianTextPrimary,
+    surfaceBright = FrostedSurface,
+    surfaceDim = FrostedBorder,
+    surfaceContainerLowest = FrostedSurface,
+    surfaceContainerLow = FrostedBg,
+    surfaceContainer = Color(0xFFF0F4FA),
+    surfaceContainerHigh = FrostedSurfaceVariant,
+    surfaceContainerHighest = FrostedBorder,
     outline = FrostedBorder,
+    outlineVariant = FrostedBorder,
+    scrim = Color.Black,
     error = ErrorRed,
     onError = Color.White
 )
@@ -106,65 +128,47 @@ fun PulseWaveTheme(
     }
 
     val context = LocalContext.current
-    val baseScheme = remember(isDark, useDynamicSystemColor, context) {
-        when {
-            useDynamicSystemColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            }
-            isDark -> PulseDarkColorScheme
-            else -> PulseLightColorScheme
+    val darkScheme = remember(useDynamicSystemColor, context) {
+        if (useDynamicSystemColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            dynamicDarkColorScheme(context)
+        } else {
+            PulseDarkColorScheme
+        }
+    }
+    val lightScheme = remember(useDynamicSystemColor, context) {
+        if (useDynamicSystemColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            dynamicLightColorScheme(context)
+        } else {
+            PulseLightColorScheme
         }
     }
 
     val targetLightFraction = if (isDark) 0f else 1f
-    var fromScheme by remember { mutableStateOf(baseScheme) }
-    var toScheme by remember { mutableStateOf(baseScheme) }
-    var fromLightFraction by remember { mutableFloatStateOf(targetLightFraction) }
-    var toLightFraction by remember { mutableFloatStateOf(targetLightFraction) }
-    val transitionProgress = remember { Animatable(1f) }
+    val animatedLightFraction = remember { Animatable(targetLightFraction) }
 
-    LaunchedEffect(baseScheme, targetLightFraction) {
-        if (baseScheme != toScheme || targetLightFraction != toLightFraction) {
-            val currentFraction = transitionProgress.value.coerceIn(0f, 1f)
-            fromScheme = if (currentFraction >= 0.999f) {
-                toScheme
-            } else {
-                lerpColorScheme(fromScheme, toScheme, currentFraction)
-            }
-            fromLightFraction = if (currentFraction >= 0.999f) {
-                toLightFraction
-            } else {
-                lerpFloat(fromLightFraction, toLightFraction, currentFraction)
-            }
-            toScheme = baseScheme
-            toLightFraction = targetLightFraction
-            transitionProgress.snapTo(0f)
-            transitionProgress.animateTo(
-                targetValue = 1f,
+    LaunchedEffect(targetLightFraction) {
+        if (animatedLightFraction.targetValue != targetLightFraction) {
+            animatedLightFraction.animateTo(
+                targetValue = targetLightFraction,
                 animationSpec = tween(
                     durationMillis = THEME_TRANSITION_DURATION_MS,
-                    easing = FastOutSlowInEasing
+                    easing = ThemeTransitionEasing
                 )
             )
         }
     }
 
-    val progress = transitionProgress.value.coerceIn(0f, 1f)
-    val animatedScheme = if (progress >= 0.999f) {
-        toScheme
-    } else {
-        lerpColorScheme(fromScheme, toScheme, progress)
-    }
-    val animatedLightFraction = if (progress >= 0.999f) {
-        toLightFraction
-    } else {
-        lerpFloat(fromLightFraction, toLightFraction, progress)
+    val lightFraction = animatedLightFraction.value.coerceIn(0f, 1f)
+    val animatedScheme = when {
+        lightFraction <= 0.001f -> darkScheme
+        lightFraction >= 0.999f -> lightScheme
+        else -> lerpColorScheme(darkScheme, lightScheme, lightFraction)
     }
 
     val animatedAccent = albumAccentOverride?.let { target ->
         animateColorAsState(
             targetValue = target,
-            animationSpec = tween(durationMillis = THEME_TRANSITION_DURATION_MS, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = THEME_TRANSITION_DURATION_MS, easing = ThemeTransitionEasing),
             label = "album_accent_anim"
         ).value
     }
@@ -185,14 +189,14 @@ fun PulseWaveTheme(
     ) {
         CompositionLocalProvider(
             LocalContentColor provides colorScheme.onBackground,
-            LocalThemeLightFraction provides animatedLightFraction
+            LocalThemeLightFraction provides lightFraction
         ) {
             content()
         }
     }
 }
 
-private fun lerpColorScheme(
+internal fun lerpColorScheme(
     start: ColorScheme,
     stop: ColorScheme,
     fraction: Float

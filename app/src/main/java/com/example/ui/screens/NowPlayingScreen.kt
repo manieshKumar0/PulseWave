@@ -56,6 +56,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -236,7 +237,8 @@ fun NowPlayingScreen(
     onUpdateEqBassBoost: (Int) -> Unit = {},
     onUpdateEqReverb: (Int) -> Unit = {},
     onResetEqualizer: () -> Unit = {},
-    onOpenVisualizerSettings: () -> Unit = {}
+    onOpenVisualizerSettings: () -> Unit = {},
+    onArtistClick: (String) -> Unit = {}
 ) {
     val track = playbackState.currentTrack ?: return
     val glowPrimary = albumAccent ?: MaterialTheme.colorScheme.primary
@@ -637,7 +639,8 @@ fun NowPlayingScreen(
                 onCycleRepeat = onCycleRepeat,
                 onToggleLike = { onToggleLike(track) },
                 onConnectYouTube = onConnectYouTube,
-                onRetryPlayback = onRetryPlayback
+                onRetryPlayback = onRetryPlayback,
+                onArtistClick = onArtistClick
             )
             else -> LyricCanvasTab(
                 track = track,
@@ -687,6 +690,10 @@ fun NowPlayingScreen(
             },
             onRemoveTrack = onRemoveQueueTrack,
             onMoveTrack = onMoveQueueTrack,
+            onArtistClick = { artist ->
+                showQueueSheet = false
+                onArtistClick(artist)
+            },
             onDismiss = { showQueueSheet = false }
         )
     }
@@ -738,7 +745,8 @@ private fun PlayerTab(
     onCycleRepeat: () -> Unit,
     onToggleLike: () -> Unit,
     onConnectYouTube: () -> Unit,
-    onRetryPlayback: () -> Unit
+    onRetryPlayback: () -> Unit,
+    onArtistClick: (String) -> Unit
 ) {
     val targetHeight = visualizerConfig.height ?: visualizerStyle.preferredHeightDp
     val visualizerHeight by animateDpAsState(
@@ -856,14 +864,43 @@ private fun PlayerTab(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = track.artist,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            val clickableTrackArtist = YouTubeMusicClient.extractPrimaryArtistName(track.artist)
+            if (clickableTrackArtist.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onArtistClick(clickableTrackArtist) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .testTag("now_playing_artist_button")
+                ) {
+                    Text(
+                        text = track.artist,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Open artist page",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            } else {
+                Text(
+                    text = track.artist,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -1635,6 +1672,7 @@ private fun UpNextQueueSheet(
     onSelectTrack: (Track) -> Unit,
     onRemoveTrack: (Int) -> Unit,
     onMoveTrack: (Int, Int) -> Unit,
+    onArtistClick: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
@@ -1953,12 +1991,21 @@ private fun UpNextQueueSheet(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        val queueArtist = YouTubeMusicClient.extractPrimaryArtistName(queued.artist)
                                         Text(
                                             text = queued.artist,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = if (queueArtist.isNotBlank()) {
+                                                Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable { onArtistClick(queueArtist) }
+                                                    .padding(vertical = 2.dp, horizontal = 2.dp)
+                                            } else {
+                                                Modifier
+                                            }
                                         )
                                     }
                                     if (isActive) {
