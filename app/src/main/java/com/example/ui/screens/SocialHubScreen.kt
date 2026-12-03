@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,12 +53,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -384,7 +388,26 @@ private fun FeedTab(
     var caption by remember { mutableStateOf("") }
     var lyricQuote by remember { mutableStateOf("") }
 
+    val listState = rememberLazyListState()
+    var visiblePostsLimit by remember { mutableIntStateOf(15) }
+    val totalPosts = (feedPostsState as? UiState.Success)?.data?.size ?: 0
+    LaunchedEffect(listState, totalPosts, visiblePostsLimit) {
+        if (totalPosts <= visiblePostsLimit) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to info.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisible, total) ->
+                if (total > 0 && lastVisible >= total - 4 && visiblePostsLimit < totalPosts) {
+                    visiblePostsLimit = (visiblePostsLimit + 15).coerceAtMost(totalPosts)
+                }
+            }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -466,7 +489,8 @@ private fun FeedTab(
                         }
                     }
                 } else {
-                    items(posts, key = { it.id }) { post ->
+                    val visiblePosts = posts.take(visiblePostsLimit)
+                    items(visiblePosts, key = { it.id }) { post ->
                         val isLiked = currentUserId in post.likeUids
                         ObsidianGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
                             Column(
@@ -563,20 +587,12 @@ private fun FeedTab(
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(post.trackTitle, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            val postArtist = YouTubeMusicClient.extractPrimaryArtistName(post.artist)
                                             Text(
                                                 text = post.artist,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
-                                                modifier = if (postArtist.isNotBlank()) {
-                                                    Modifier
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .clickable { onArtistClick(postArtist) }
-                                                        .padding(vertical = 2.dp, horizontal = 2.dp)
-                                                } else {
-                                                    Modifier
-                                                }
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = "Play ${post.trackTitle}", tint = MaterialTheme.colorScheme.primary)
@@ -644,7 +660,25 @@ private fun FriendsAndDnaTab(
         )
     }
 
+    val listState = rememberLazyListState()
+    var visibleDiscoverLimit by remember { mutableIntStateOf(15) }
+    LaunchedEffect(listState, discoverableUsers.size, visibleDiscoverLimit) {
+        if (discoverableUsers.size <= visibleDiscoverLimit) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to info.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisible, total) ->
+                if (total > 0 && lastVisible >= total - 4 && visibleDiscoverLimit < discoverableUsers.size) {
+                    visibleDiscoverLimit = (visibleDiscoverLimit + 15).coerceAtMost(discoverableUsers.size)
+                }
+            }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -788,7 +822,8 @@ private fun FriendsAndDnaTab(
             item {
                 Text("Discover Listeners", style = MaterialTheme.typography.titleLarge)
             }
-            items(discoverableUsers, key = { it.userId }) { user ->
+            val visibleUsers = discoverableUsers.take(visibleDiscoverLimit)
+            items(visibleUsers, key = { it.userId }) { user ->
                 val matchPct = computeTasteCompatibility(user)
                 ObsidianGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
                     Row(
@@ -870,12 +905,29 @@ private fun MessagesTab(
                     }
                 }
             } else {
+                val convListState = rememberLazyListState()
+                var visibleConvLimit by remember { mutableIntStateOf(15) }
+                LaunchedEffect(convListState, conversations.size, visibleConvLimit) {
+                    if (conversations.size <= visibleConvLimit) return@LaunchedEffect
+                    snapshotFlow {
+                        val info = convListState.layoutInfo
+                        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        lastVisible to info.totalItemsCount
+                    }
+                        .distinctUntilChanged()
+                        .collect { (lastVisible, total) ->
+                            if (total > 0 && lastVisible >= total - 4 && visibleConvLimit < conversations.size) {
+                                visibleConvLimit = (visibleConvLimit + 15).coerceAtMost(conversations.size)
+                            }
+                        }
+                }
                 LazyColumn(
+                    state = convListState,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(conversations, key = { it.id }) { conv ->
+                    items(conversations.take(visibleConvLimit), key = { it.id }) { conv ->
                         ObsidianGlassCard(
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { onSelectConversation(conv) }
@@ -964,20 +1016,12 @@ private fun MessagesTab(
                                                 Spacer(Modifier.width(10.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(msg.attachedTitle, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                                                    val dmArtist = YouTubeMusicClient.extractPrimaryArtistName(msg.attachedSubtitle)
                                                     Text(
                                                         text = msg.attachedSubtitle,
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         maxLines = 1,
-                                                        modifier = if (dmArtist.isNotBlank()) {
-                                                            Modifier
-                                                                .clip(RoundedCornerShape(6.dp))
-                                                                .clickable { onArtistClick(dmArtist) }
-                                                                .padding(vertical = 2.dp, horizontal = 2.dp)
-                                                        } else {
-                                                            Modifier
-                                                        }
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                                 Icon(Icons.Rounded.PlayArrow, contentDescription = "Play shared track", tint = MaterialTheme.colorScheme.primary)
@@ -1085,7 +1129,26 @@ private fun PulseRoomsTab(
     onOpenCreateDialog: () -> Unit,
     onJoinRoom: (PulseRoomDoc) -> Unit
 ) {
+    val roomsListState = rememberLazyListState()
+    var visibleRoomsLimit by remember { mutableIntStateOf(15) }
+    val totalRooms = (activeRoomsState as? UiState.Success)?.data?.size ?: 0
+    LaunchedEffect(roomsListState, totalRooms, visibleRoomsLimit) {
+        if (totalRooms <= visibleRoomsLimit) return@LaunchedEffect
+        snapshotFlow {
+            val info = roomsListState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to info.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisible, total) ->
+                if (total > 0 && lastVisible >= total - 4 && visibleRoomsLimit < totalRooms) {
+                    visibleRoomsLimit = (visibleRoomsLimit + 15).coerceAtMost(totalRooms)
+                }
+            }
+    }
+
     LazyColumn(
+        state = roomsListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1154,7 +1217,7 @@ private fun PulseRoomsTab(
                         }
                     }
                 } else {
-                    items(rooms, key = { it.id }) { room ->
+                    items(rooms.take(visibleRoomsLimit), key = { it.id }) { room ->
                         ObsidianGlassCard(
                             modifier = Modifier.fillMaxWidth(),
                             cornerRadius = 18.dp,

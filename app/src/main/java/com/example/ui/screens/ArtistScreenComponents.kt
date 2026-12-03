@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.model.Track
 import com.example.data.remote.YouTubeMusicClient
+import com.example.ui.components.ContinuousDownloadIndicator
 import com.example.ui.components.MiniWaveformBars
 import com.example.ui.components.ObsidianGlassCard
 import com.example.ui.components.TrackArtworkThumb
@@ -1170,10 +1171,9 @@ private fun TrackActionCluster(
             ) {
                 when {
                     downloadProgress != null -> {
-                        CircularProgressIndicator(
-                            progress = { downloadProgress },
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.2.dp
+                        ContinuousDownloadIndicator(
+                            progress = downloadProgress,
+                            size = 20.dp
                         )
                     }
                     track.isDownloaded -> {

@@ -4,8 +4,13 @@ import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -996,24 +1001,10 @@ fun TrackRowItem(
                         .testTag("track_download_${track.id}")
                 ) {
                     when {
-                        downloadProgress != null && downloadProgress < 0.08f -> CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
+                        downloadProgress != null -> ContinuousDownloadIndicator(
+                            progress = downloadProgress,
+                            size = 22.dp
                         )
-                        downloadProgress != null -> {
-                            val animatedProgress by animateFloatAsState(
-                                targetValue = downloadProgress.coerceIn(0f, 1f),
-                                animationSpec = spring(stiffness = 300f),
-                                label = "row_download_progress"
-                            )
-                            CircularProgressIndicator(
-                                progress = { animatedProgress },
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.2.dp,
-                                color = MintElectric
-                            )
-                        }
                         track.isDownloaded -> Icon(
                             imageVector = Icons.Rounded.DownloadDone,
                             contentDescription = "Remove offline download",
@@ -1517,6 +1508,172 @@ fun SwipeToDismissMusicCard(
                 }
             },
             content = { content() }
+        )
+    }
+}
+
+@Composable
+fun ContinuousDownloadIndicator(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    size: Dp = 22.dp,
+    accentColor: Color = MintElectric
+) {
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clampedProgress,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "continuous_download_progress"
+    )
+    val infiniteTransition = rememberInfiniteTransition(label = "continuous_download_motion")
+    val orbitAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 950, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "download_orbit_angle"
+    )
+    val arrowFlowPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "download_arrow_flow"
+    )
+    val trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f)
+
+    Canvas(modifier = modifier.size(size)) {
+        val strokeWidth = (this.size.minDimension * 0.12f).coerceAtLeast(2.dp.toPx())
+        val inset = strokeWidth / 2f
+        val arcSize = Size(this.size.width - strokeWidth, this.size.height - strokeWidth)
+        val topLeft = Offset(inset, inset)
+
+        // Subtle track ring
+        drawArc(
+            color = trackColor,
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+        )
+
+        // Determinate fill arc
+        val progressSweep = (animatedProgress * 360f).coerceAtLeast(18f)
+        drawArc(
+            color = accentColor.copy(alpha = 0.36f),
+            startAngle = -90f,
+            sweepAngle = progressSweep,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+        )
+
+        // Continuously orbiting bright sweep arc
+        drawArc(
+            color = accentColor,
+            startAngle = orbitAngle - 90f,
+            sweepAngle = 92f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+        )
+
+        // Animated downward flowing arrow inside the ring
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val arrowRadius = this.size.minDimension * 0.20f
+        val travel = this.size.minDimension * 0.12f
+        val shiftY = (arrowFlowPhase - 0.5f) * 2f * travel
+        val arrowAlpha = when {
+            arrowFlowPhase < 0.2f -> arrowFlowPhase / 0.2f
+            arrowFlowPhase > 0.8f -> (1f - arrowFlowPhase) / 0.2f
+            else -> 1f
+        }.coerceIn(0f, 1f)
+        val arrowStroke = (strokeWidth * 0.85f).coerceAtLeast(1.5.dp.toPx())
+
+        // Vertical stem
+        drawLine(
+            color = accentColor.copy(alpha = arrowAlpha),
+            start = Offset(cx, cy - arrowRadius * 0.9f + shiftY),
+            end = Offset(cx, cy + arrowRadius * 0.75f + shiftY),
+            strokeWidth = arrowStroke,
+            cap = StrokeCap.Round
+        )
+        // Chevron head
+        val headPath = Path().apply {
+            moveTo(cx - arrowRadius * 0.72f, cy + arrowRadius * 0.12f + shiftY)
+            lineTo(cx, cy + arrowRadius * 0.82f + shiftY)
+            lineTo(cx + arrowRadius * 0.72f, cy + arrowRadius * 0.12f + shiftY)
+        }
+        drawPath(
+            path = headPath,
+            color = accentColor.copy(alpha = arrowAlpha),
+            style = Stroke(width = arrowStroke, cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+fun DownloadShimmerProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    accentColor: Color = MintElectric
+) {
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clampedProgress,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "shimmer_bar_progress"
+    )
+    val infiniteTransition = rememberInfiniteTransition(label = "shimmer_bar_wave")
+    val wavePhase by infiniteTransition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer_wave_phase"
+    )
+    val trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.20f)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(3.5.dp)
+            .clip(RoundedCornerShape(999.dp))
+    ) {
+        drawRect(color = trackColor)
+
+        val fillWidth = (this.size.width * animatedProgress).coerceAtLeast(this.size.width * 0.08f)
+        drawRoundRect(
+            color = accentColor.copy(alpha = 0.85f),
+            size = Size(fillWidth, this.size.height),
+            cornerRadius = CornerRadius(this.size.height / 2f, this.size.height / 2f)
+        )
+
+        // Continuous traveling highlight wave along the bar
+        val waveCenter = this.size.width * wavePhase
+        val waveWidth = (this.size.width * 0.34f).coerceAtLeast(24.dp.toPx())
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = 0.65f),
+                    Color.Transparent
+                ),
+                startX = waveCenter - waveWidth / 2f,
+                endX = waveCenter + waveWidth / 2f
+            ),
+            size = Size(fillWidth, this.size.height)
         )
     }
 }

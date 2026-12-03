@@ -221,19 +221,12 @@ fun PulseRoomScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             val rawRoomArtist = room?.artist ?: playbackState.currentTrack?.artist ?: ""
-                            val clickableRoomArtist = YouTubeMusicClient.extractPrimaryArtistName(rawRoomArtist)
                             Text(
                                 text = rawRoomArtist,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = if (clickableRoomArtist.isNotBlank()) {
-                                    Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { onArtistClick(clickableRoomArtist) }
-                                        .padding(vertical = 2.dp, horizontal = 2.dp)
-                                } else {
-                                    Modifier
-                                }
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

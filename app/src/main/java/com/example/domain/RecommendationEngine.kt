@@ -24,8 +24,8 @@ private const val TAG = "RecommendationEngine"
 class RecommendationEngine {
 
     companion object {
-        const val INITIAL_HERO_PAGE_SIZE = 16
-        const val DISCOVERY_PAGE_SIZE = 50
+        const val INITIAL_HERO_PAGE_SIZE = 10
+        const val DISCOVERY_PAGE_SIZE = 15
     }
 
     private val rankingSchema = Schema.obj(

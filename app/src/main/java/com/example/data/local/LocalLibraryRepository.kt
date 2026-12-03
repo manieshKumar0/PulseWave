@@ -106,6 +106,42 @@ class LocalLibraryRepository(
         }
     }
 
+    suspend fun replaceRemoteCatalogCache(remoteTracks: List<Track>) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            trackDao.clearUnpinnedRemoteCache()
+            if (remoteTracks.isEmpty()) return@withTransaction
+            val existingById = trackDao.getAllTracksSnapshot().associateBy { it.id }
+            val merged = remoteTracks.mapIndexed { index, remote ->
+                val existing = existingById[remote.id]
+                if (existing == null) {
+                    TrackEntity.fromDomain(remote, now = (now - index).coerceAtLeast(1L))
+                } else {
+                    val keepLocalSource = existing.sourceType == TrackSourceType.LOCAL_SAF.name ||
+                        existing.sourceType == TrackSourceType.CLOUD_SAF.name
+                    existing.copy(
+                        title = remote.title.ifBlank { existing.title },
+                        artist = remote.artist.ifBlank { existing.artist },
+                        album = remote.album.ifBlank { existing.album },
+                        genre = remote.genre.ifBlank { existing.genre },
+                        mood = remote.mood.ifBlank { existing.mood },
+                        bpm = if (remote.bpm > 0) remote.bpm else existing.bpm,
+                        durationMs = if (remote.durationMs > 0L) remote.durationMs else existing.durationMs,
+                        artworkUrl = remote.artworkUrl.ifBlank { existing.artworkUrl },
+                        streamUrl = remote.streamUrl.ifBlank { existing.streamUrl },
+                        sourceType = if (keepLocalSource) existing.sourceType else remote.sourceType.name,
+                        isLiked = existing.isLiked || remote.isLiked,
+                        syncedLrcText = existing.syncedLrcText.ifBlank { remote.syncedLrcText },
+                        plainLyrics = existing.plainLyrics.ifBlank { remote.plainLyrics },
+                        addedAt = (now - index).coerceAtLeast(1L),
+                        cachedAt = now
+                    )
+                }
+            }
+            trackDao.upsertAll(merged)
+        }
+    }
+
     suspend fun upsertTrack(track: Track) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         db.withTransaction {

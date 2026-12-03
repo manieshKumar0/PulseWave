@@ -110,6 +110,9 @@ class SocialViewModel(
     private val _socialNotice = MutableStateFlow<String?>(null)
     val socialNotice: StateFlow<String?> = _socialNotice.asStateFlow()
 
+    private val _isRefreshingPlaylists = MutableStateFlow(false)
+    val isRefreshingPlaylists: StateFlow<Boolean> = _isRefreshingPlaylists.asStateFlow()
+
     private var messageJob: Job? = null
     private var commentJob: Job? = null
     private var lyricNoteJob: Job? = null
@@ -445,6 +448,21 @@ class SocialViewModel(
                 onSuccess = { "Pinned lyric note for friends!" },
                 onFailure = { YouTubeMusicClient.humanReadableError(it, "Could not pin lyric note right now.") }
             )
+        }
+    }
+
+    fun refreshCollaborativePlaylists() {
+        if (_isRefreshingPlaylists.value) return
+        viewModelScope.launch {
+            _isRefreshingPlaylists.value = true
+            try {
+                val res = socialRepo.refreshCollaborativePlaylists()
+                res.onFailure {
+                    _socialNotice.value = YouTubeMusicClient.humanReadableError(it, "Couldn't refresh shared playlists.")
+                }
+            } finally {
+                _isRefreshingPlaylists.value = false
+            }
         }
     }
 

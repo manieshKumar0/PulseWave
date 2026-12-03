@@ -203,6 +203,15 @@ interface TrackDao {
     @Query(
         "DELETE FROM tracks " +
             "WHERE isDownloaded = 0 " +
+            "AND isLiked = 0 " +
+            "AND playCount = 0 " +
+            "AND sourceType NOT IN ('LOCAL_SAF', 'CLOUD_SAF')"
+    )
+    suspend fun clearUnpinnedRemoteCache(): Int
+
+    @Query(
+        "DELETE FROM tracks " +
+            "WHERE isDownloaded = 0 " +
             "AND sourceType NOT IN ('LOCAL_SAF', 'CLOUD_SAF') " +
             "AND (id LIKE 'audius_%' OR LOWER(streamUrl) LIKE '%audius.co%')"
     )

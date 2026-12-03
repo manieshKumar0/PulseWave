@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
@@ -103,12 +104,35 @@ class PulseViewModel(
             }
         } else {
             val merged = LinkedHashMap<String, Track>()
-            localMap.values.forEach { merged[it.id] = it }
             remoteTracks.forEach { r ->
-                val existing = merged[r.id]
-                if (existing == null) merged[r.id] = r
+                merged[r.id] = mergeSavedFlags(r, localMap[r.id])
+            }
+            localMap.values.forEach { local ->
+                merged.putIfAbsent(local.id, local)
             }
             merged.values.toList()
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val onlineCatalogTracks: StateFlow<List<Track>> = combine(
+        libraryRepo.allTracks,
+        _remoteCatalog,
+        settings
+    ) { localTracks, remoteTracks, currentSettings ->
+        val localMap = localTracks.associateBy { it.id }
+        if (currentSettings.offlineMode) {
+            localTracks.filter {
+                it.isDownloaded &&
+                    it.sourceType != TrackSourceType.LOCAL_SAF &&
+                    it.sourceType != TrackSourceType.CLOUD_SAF
+            }
+        } else if (remoteTracks.isNotEmpty()) {
+            remoteTracks.map { r -> mergeSavedFlags(r, localMap[r.id]) }
+        } else {
+            localTracks.filter {
+                it.sourceType != TrackSourceType.LOCAL_SAF &&
+                    it.sourceType != TrackSourceType.CLOUD_SAF
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -158,6 +182,18 @@ class PulseViewModel(
     private val _isScanningDeviceMusic = MutableStateFlow(false)
     val isScanningDeviceMusic: StateFlow<Boolean> = _isScanningDeviceMusic.asStateFlow()
 
+    private val _isRefreshingAllLibrary = MutableStateFlow(false)
+    val isRefreshingAllLibrary: StateFlow<Boolean> = _isRefreshingAllLibrary.asStateFlow()
+
+    private val _isLoadingMoreAllLibrary = MutableStateFlow(false)
+    val isLoadingMoreAllLibrary: StateFlow<Boolean> = _isLoadingMoreAllLibrary.asStateFlow()
+
+    private val _hasMoreAllLibrary = MutableStateFlow(true)
+    val hasMoreAllLibrary: StateFlow<Boolean> = _hasMoreAllLibrary.asStateFlow()
+
+    private val _isRefreshingDownloadedLibrary = MutableStateFlow(false)
+    val isRefreshingDownloadedLibrary: StateFlow<Boolean> = _isRefreshingDownloadedLibrary.asStateFlow()
+
     private val _aiTrackStory = MutableStateFlow<UiState<String>?>(null)
     val aiTrackStory: StateFlow<UiState<String>?> = _aiTrackStory.asStateFlow()
 
@@ -189,8 +225,13 @@ class PulseViewModel(
     private var heroLoadMoreJob: Job? = null
     private var discoveryLoadMoreJob: Job? = null
     private var refreshJob: Job? = null
+    private var allTabRefreshJob: Job? = null
+    private var allTabLoadMoreJob: Job? = null
+    private var downloadedTabRefreshJob: Job? = null
     private var stage2Job: Job? = null
     private var manualRefreshCount: Int = 0
+    private var allTabRefreshCount: Int = 0
+    private var allTabPage: Int = 0
 
     private var hasRestoredEqFromPrefs = false
 
@@ -404,7 +445,7 @@ class PulseViewModel(
                                         moodPrompt = moodPrompt,
                                         preferredGenres = preferredGenres,
                                         recentArtists = recentArtists,
-                                        limit = 36,
+                                        limit = 20,
                                         page = queryPage
                                     )
                                 } catch (e: CancellationException) {
@@ -421,7 +462,7 @@ class PulseViewModel(
                                     youTubeClient.fetchLikedBasedRecommendations(
                                         likedTracks = likedTracks,
                                         preferredGenres = preferredGenres,
-                                        limit = 36,
+                                        limit = 20,
                                         page = queryPage
                                     )
                                 } catch (e: CancellationException) {
@@ -441,17 +482,29 @@ class PulseViewModel(
                     if (fetchedLive.isNotEmpty()) {
                         val mergedLive = fetchedLive.map { mergeSavedFlags(it, roomById[it.id]) }
                         _remoteCatalog.value = mergedLive
+                        allTabPage = queryPage
+                        _hasMoreAllLibrary.value = true
                         viewModelScope.launch(Dispatchers.IO) {
-                            runCatching { libraryRepo.cacheRemoteCatalog(mergedLive) }
+                            runCatching { libraryRepo.replaceRemoteCatalogCache(mergedLive) }
                         }
                     }
                 }
 
+                val isManualRefresh = hadSuccessContent && showLoading
+                val pinnedRoomTracks = roomSnapshot.filter {
+                    it.isLiked ||
+                        it.isDownloaded ||
+                        it.playCount > 0 ||
+                        it.sourceType == TrackSourceType.LOCAL_SAF ||
+                        it.sourceType == TrackSourceType.CLOUD_SAF
+                }
                 val candidates = when {
                     offline -> libraryRepo.getOfflinePlayableSnapshot()
-                    fetchedLive.isNotEmpty() ->
-                        (fetchedLive.map { mergeSavedFlags(it, roomById[it.id]) } + roomSnapshot + allLibraryTracks.value)
-                            .distinctBy { it.id }
+                    fetchedLive.isNotEmpty() -> {
+                        val liveMerged = fetchedLive.map { mergeSavedFlags(it, roomById[it.id]) }
+                        val supplemental = if (isManualRefresh) pinnedRoomTracks else roomSnapshot + allLibraryTracks.value
+                        (liveMerged + supplemental).distinctBy { it.id }
+                    }
                     else -> (roomSnapshot + allLibraryTracks.value + _remoteCatalog.value)
                         .distinctBy { it.id }
                         .ifEmpty { libraryRepo.getOfflinePlayableSnapshot() }
@@ -565,7 +618,7 @@ class PulseViewModel(
         heroLoadMoreJob = viewModelScope.launch {
             _isLoadingMoreHero.value = true
             try {
-                val pageBatchSize = 12
+                val pageBatchSize = RecommendationEngine.INITIAL_HERO_PAGE_SIZE
                 val currentHeroIds = currentState.data.heroPicks.mapTo(HashSet()) { it.track.id }
                 val collected = mutableListOf<RecommendedPick>()
 
@@ -598,7 +651,7 @@ class PulseViewModel(
                         likedTracks = likedTracks,
                         recentArtists = recentArtists,
                         excludedIds = excluded,
-                        targetCount = 24
+                        targetCount = 14
                     )
 
                     if (fetched.isNotEmpty()) {
@@ -696,7 +749,7 @@ class PulseViewModel(
                         likedTracks = likedTracks,
                         recentArtists = recentArtists,
                         excludedIds = excluded,
-                        targetCount = needed + 10
+                        targetCount = needed + 6
                     )
 
                     if (fetched.isNotEmpty()) {
@@ -1254,6 +1307,149 @@ class PulseViewModel(
         }
     }
 
+    fun refreshAllLibraryTab(activeSearchQuery: String = "") {
+        val trimmedQuery = activeSearchQuery.trim()
+        if (trimmedQuery.isNotBlank()) {
+            searchTracks(trimmedQuery)
+            return
+        }
+        if (settings.value.offlineMode) {
+            _statusMessage.value = "Turn off Offline Mode to refresh online songs"
+            return
+        }
+        allTabLoadMoreJob?.cancel()
+        _isLoadingMoreAllLibrary.value = false
+        allTabRefreshJob?.cancel()
+        allTabRefreshJob = viewModelScope.launch {
+            _isRefreshingAllLibrary.value = true
+            try {
+                val (signals, roomSnapshot) = coroutineScope {
+                    val s = async { libraryRepo.getRecentSignals() }
+                    val r = async { libraryRepo.getAllTracksSnapshot() }
+                    s.await() to r.await()
+                }
+                val roomById = roomSnapshot.associateBy { it.id }
+                val liveDna = recommendationEngine.computeSonicDna(signals, roomSnapshot)
+                val likedTracks = collectLikedSeedTracks(roomSnapshot, signals)
+                val recentArtists = collectRecentArtistSeeds(likedTracks, roomSnapshot)
+                val queryPage = ++allTabRefreshCount
+                allTabPage = queryPage
+
+                val fetchedCatalog = withTimeoutOrNull(7_500L) {
+                    try {
+                        youTubeClient.fetchDiscoveryCatalog(
+                            moodPrompt = null,
+                            preferredGenres = liveDna.topGenres,
+                            recentArtists = recentArtists,
+                            limit = 18,
+                            page = queryPage
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("PulseVM", "All tab refresh error: ${e.message}")
+                        emptyList()
+                    }
+                }.orEmpty()
+
+                if (fetchedCatalog.isNotEmpty()) {
+                    val mergedLive = fetchedCatalog
+                        .distinctBy { it.id }
+                        .map { mergeSavedFlags(it, roomById[it.id]) }
+                    _remoteCatalog.value = mergedLive
+                    _hasMoreAllLibrary.value = true
+                    withContext(Dispatchers.IO) {
+                        runCatching { libraryRepo.replaceRemoteCatalogCache(mergedLive) }
+                    }
+                } else {
+                    _statusMessage.value = "Could not fetch fresh online tracks right now"
+                }
+            } finally {
+                _isRefreshingAllLibrary.value = false
+            }
+        }
+    }
+
+    fun loadMoreAllLibraryTab() {
+        if (settings.value.offlineMode) {
+            _hasMoreAllLibrary.value = false
+            return
+        }
+        if (_isLoadingMoreAllLibrary.value || !_hasMoreAllLibrary.value) return
+        if (allTabLoadMoreJob?.isActive == true || allTabRefreshJob?.isActive == true) return
+
+        allTabLoadMoreJob = viewModelScope.launch {
+            _isLoadingMoreAllLibrary.value = true
+            try {
+                val existingIds = _remoteCatalog.value.mapTo(HashSet()) { it.id }
+                allTabPage += 1
+                val (signals, roomSnapshot) = coroutineScope {
+                    val s = async { libraryRepo.getRecentSignals() }
+                    val r = async { libraryRepo.getAllTracksSnapshot() }
+                    s.await() to r.await()
+                }
+                val roomById = roomSnapshot.associateBy { it.id }
+                val liveDna = recommendationEngine.computeSonicDna(signals, roomSnapshot)
+                val likedTracks = collectLikedSeedTracks(roomSnapshot, signals)
+                val recentArtists = collectRecentArtistSeeds(likedTracks, roomSnapshot)
+
+                val fetched = withTimeoutOrNull(7_500L) {
+                    runCatching {
+                        youTubeClient.fetchPaginatedDiscoveryBatch(
+                            page = allTabPage,
+                            moodPrompt = null,
+                            preferredGenres = liveDna.topGenres,
+                            likedTracks = likedTracks,
+                            recentArtists = recentArtists,
+                            excludedIds = existingIds,
+                            targetCount = 16
+                        )
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+
+                val freshNew = fetched
+                    .distinctBy { it.id }
+                    .filter { it.id !in existingIds }
+                    .take(18)
+                    .map { mergeSavedFlags(it, roomById[it.id]) }
+
+                if (freshNew.isNotEmpty()) {
+                    _remoteCatalog.update { existing -> (existing + freshNew).distinctBy { it.id } }
+                    withContext(Dispatchers.IO) {
+                        runCatching { libraryRepo.cacheRemoteCatalog(freshNew) }
+                    }
+                }
+
+                if (freshNew.isEmpty() && allTabPage >= allTabRefreshCount + 8) {
+                    _hasMoreAllLibrary.value = false
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("PulseVM", "All tab loadMore error: ${e.message}")
+            } finally {
+                _isLoadingMoreAllLibrary.value = false
+            }
+        }
+    }
+
+    fun refreshDownloadedLibraryTab() {
+        if (_isRefreshingDownloadedLibrary.value) return
+        downloadedTabRefreshJob?.cancel()
+        downloadedTabRefreshJob = viewModelScope.launch(Dispatchers.IO) {
+            _isRefreshingDownloadedLibrary.value = true
+            try {
+                libraryRepo.verifyOfflineCacheIntegrity()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("PulseVM", "Downloaded tab refresh failed: ${e.message}")
+            } finally {
+                _isRefreshingDownloadedLibrary.value = false
+            }
+        }
+    }
+
     fun syncLocalTracksMetadataAndLyrics() {
         if (_isSyncingLocalLyrics.value) return
         if (settings.value.offlineMode) {
@@ -1486,6 +1682,8 @@ class PulseViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val tracks = libraryRepo.getOfflinePlayableSnapshot()
+                    .filter { it.artworkUrl.isBlank() || (it.syncedLrcText.isBlank() && it.plainLyrics.isBlank()) }
+                    .take(20)
                 tracks.forEach { before ->
                     val enriched = if (!settings.value.offlineMode) {
                         enrichLocalTrackMetadataAndLyrics(before)

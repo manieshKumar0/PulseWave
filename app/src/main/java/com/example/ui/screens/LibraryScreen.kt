@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -92,6 +93,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -127,6 +129,9 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.UltravioletPulse
 import com.example.ui.viewmodel.UiState
 
+private const val LIBRARY_PAGE_SIZE = 15
+private const val SHARED_PAGE_SIZE = 10
+
 private enum class LibraryFilter(val label: String, val widthWeight: Float) {
     ALL("All", 0.72f),
     DOWNLOADED("Downloaded", 1.48f),
@@ -137,6 +142,7 @@ private enum class LibraryFilter(val label: String, val widthWeight: Float) {
 @Composable
 fun LibraryScreen(
     tracks: List<Track>,
+    onlineTracks: List<Track> = tracks,
     searchResults: List<Track>,
     isSearching: Boolean,
     activeTrack: Track?,
@@ -146,10 +152,19 @@ fun LibraryScreen(
     syncedLibraryState: UiState<List<SyncedTrackDoc>>,
     searchError: String? = null,
     isScanningDeviceMusic: Boolean = false,
+    isRefreshingAllTab: Boolean = false,
+    isLoadingMoreAllTab: Boolean = false,
+    hasMoreAllTab: Boolean = true,
+    isRefreshingDownloadedTab: Boolean = false,
+    isRefreshingSharedTab: Boolean = false,
     isSignedIn: Boolean = true,
     isSigningIn: Boolean = false,
     onSignInWithGoogle: () -> Unit = {},
     onScanDeviceAudio: (silentIfNoPermission: Boolean) -> Unit = {},
+    onRefreshAllTab: (currentSearchQuery: String) -> Unit = {},
+    onLoadMoreAllTab: () -> Unit = {},
+    onRefreshDownloadedTab: () -> Unit = {},
+    onRefreshSharedTab: () -> Unit = {},
     onSearchQuery: (String) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
@@ -215,21 +230,43 @@ fun LibraryScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val tracksByFilter = remember(tracks, searchResults, searchQuery) {
-        val base = if (searchQuery.isNotBlank()) searchResults else tracks
+    val tracksByFilter = remember(tracks, onlineTracks, searchResults, searchQuery) {
+        val allBase = if (searchQuery.isNotBlank()) searchResults else onlineTracks
+        val localBase = if (searchQuery.isNotBlank()) searchResults else tracks
         mapOf(
-            LibraryFilter.ALL to base.filter {
+            LibraryFilter.ALL to allBase.filter {
                 it.sourceType != TrackSourceType.LOCAL_SAF &&
                     it.sourceType != TrackSourceType.CLOUD_SAF
             },
-            LibraryFilter.DOWNLOADED to base.filter { it.isDownloaded },
-            LibraryFilter.DEVICE to base.filter {
+            LibraryFilter.DOWNLOADED to localBase.filter { it.isDownloaded },
+            LibraryFilter.DEVICE to localBase.filter {
                 it.sourceType == TrackSourceType.LOCAL_SAF &&
                     (!it.id.startsWith(SafMusicImporter.DEVICE_TRACK_ID_PREFIX) ||
                         it.durationMs > SafMusicImporter.DEFAULT_MIN_DURATION_MS)
             },
             LibraryFilter.SHARED to emptyList()
         )
+    }
+
+    val isActiveTabRefreshing = when (selectedFilter) {
+        LibraryFilter.ALL -> isRefreshingAllTab || (searchQuery.isNotBlank() && isSearching)
+        LibraryFilter.DOWNLOADED -> isRefreshingDownloadedTab
+        LibraryFilter.DEVICE -> isScanningDeviceMusic
+        LibraryFilter.SHARED -> isRefreshingSharedTab || playlistsState is UiState.Loading
+    }
+    val refreshSpin = remember { Animatable(0f) }
+    LaunchedEffect(isActiveTabRefreshing) {
+        if (isActiveTabRefreshing) {
+            while (true) {
+                val target = refreshSpin.value + 360f
+                refreshSpin.animateTo(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 750, easing = LinearEasing)
+                )
+            }
+        } else {
+            refreshSpin.snapTo(0f)
+        }
     }
 
     Column(
@@ -240,7 +277,36 @@ fun LibraryScreen(
         Spacer(Modifier.height(12.dp))
         PulseScreenHeader(
             title = "Library & Vault",
-            titleTestTag = "library_header_title"
+            titleTestTag = "library_header_title",
+            trailingAction = {
+                IconButton(
+                    onClick = {
+                        when (selectedFilter) {
+                            LibraryFilter.ALL -> onRefreshAllTab(searchQuery)
+                            LibraryFilter.DOWNLOADED -> onRefreshDownloadedTab()
+                            LibraryFilter.DEVICE -> {
+                                if (SafMusicImporter.hasDeviceAudioPermission(context)) {
+                                    onScanDeviceAudio(false)
+                                } else {
+                                    audioPermissionLauncher.launch(requiredAudioPermission)
+                                }
+                            }
+                            LibraryFilter.SHARED -> if (isSignedIn) onRefreshSharedTab()
+                        }
+                    },
+                    enabled = !isActiveTabRefreshing,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("refresh_library_tab_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh ${selectedFilter.label}",
+                        tint = if (isActiveTabRefreshing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.graphicsLayer { rotationZ = refreshSpin.value }
+                    )
+                }
+            }
         )
         Spacer(Modifier.height(12.dp))
 
@@ -334,10 +400,42 @@ fun LibraryScreen(
         ) { pageFilter ->
             val filteredTracks = tracksByFilter[pageFilter].orEmpty()
             val listState = listStates.getValue(pageFilter)
-            var visibleTrackLimit by remember(pageFilter, searchQuery) { mutableIntStateOf(50) }
+            var visibleTrackLimit by remember(pageFilter, searchQuery) { mutableIntStateOf(LIBRARY_PAGE_SIZE) }
+            var visiblePlaylistLimit by remember(pageFilter) { mutableIntStateOf(SHARED_PAGE_SIZE) }
+            val canLoadMoreRemoteAll = pageFilter == LibraryFilter.ALL &&
+                searchQuery.isBlank() &&
+                !offlineMode
 
-            LaunchedEffect(listState, filteredTracks.size, visibleTrackLimit) {
-                if (filteredTracks.size <= visibleTrackLimit) return@LaunchedEffect
+            val tabRefreshingFlag = when (pageFilter) {
+                LibraryFilter.ALL -> isRefreshingAllTab
+                LibraryFilter.DOWNLOADED -> isRefreshingDownloadedTab
+                LibraryFilter.DEVICE -> isScanningDeviceMusic
+                LibraryFilter.SHARED -> isRefreshingSharedTab
+            }
+            var wasPageRefreshing by remember(pageFilter) { mutableStateOf(false) }
+            LaunchedEffect(tabRefreshingFlag, pageFilter) {
+                if (tabRefreshingFlag) {
+                    wasPageRefreshing = true
+                } else if (wasPageRefreshing) {
+                    wasPageRefreshing = false
+                    visibleTrackLimit = LIBRARY_PAGE_SIZE
+                    visiblePlaylistLimit = SHARED_PAGE_SIZE
+                    if (listState.firstVisibleItemIndex > 0) {
+                        listState.scrollToItem(0)
+                    }
+                }
+            }
+
+            LaunchedEffect(
+                listState,
+                filteredTracks.size,
+                visibleTrackLimit,
+                canLoadMoreRemoteAll,
+                isLoadingMoreAllTab,
+                hasMoreAllTab,
+                pageFilter,
+                playlistsState
+            ) {
                 snapshotFlow {
                     val info = listState.layoutInfo
                     val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -345,8 +443,19 @@ fun LibraryScreen(
                 }
                     .distinctUntilChanged()
                     .collect { (lastVisible, total) ->
-                        if (total > 0 && lastVisible >= total - 5 && visibleTrackLimit < filteredTracks.size) {
-                            visibleTrackLimit = (visibleTrackLimit + 50).coerceAtMost(filteredTracks.size)
+                        if (total <= 0 || lastVisible < total - 4) return@collect
+                        if (pageFilter == LibraryFilter.SHARED) {
+                            val totalPlaylists = (playlistsState as? UiState.Success)?.data?.size ?: 0
+                            if (visiblePlaylistLimit < totalPlaylists) {
+                                visiblePlaylistLimit = (visiblePlaylistLimit + SHARED_PAGE_SIZE).coerceAtMost(totalPlaylists)
+                            }
+                        } else {
+                            if (visibleTrackLimit < filteredTracks.size) {
+                                visibleTrackLimit = (visibleTrackLimit + LIBRARY_PAGE_SIZE).coerceAtMost(filteredTracks.size)
+                            } else if (canLoadMoreRemoteAll && !isLoadingMoreAllTab && hasMoreAllTab) {
+                                visibleTrackLimit = filteredTracks.size + LIBRARY_PAGE_SIZE
+                                onLoadMoreAllTab()
+                            }
                         }
                     }
             }
@@ -434,7 +543,8 @@ fun LibraryScreen(
                             }
                         }
                     } else {
-                        items(playlists, key = { it.id }) { playlist ->
+                        val visiblePlaylists = playlists.take(visiblePlaylistLimit)
+                        items(visiblePlaylists, key = { it.id }) { playlist ->
                             CollaborativePlaylistCard(
                                 playlist = playlist,
                                 activeTrack = activeTrack,
@@ -460,60 +570,24 @@ fun LibraryScreen(
                                 onArtistClick = onArtistClick
                             )
                         }
-                    }
-                }
-            }
-            }
-        } else {
-            if (pageFilter == LibraryFilter.DEVICE && (hasAudioPermission || filteredTracks.isNotEmpty())) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isScanningDeviceMusic) {
-                                    stringResource(R.string.device_songs_scanning)
-                                } else {
-                                    stringResource(R.string.device_songs_summary, filteredTracks.size)
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Surface(
-                            onClick = {
-                                if (SafMusicImporter.hasDeviceAudioPermission(context)) {
-                                    onScanDeviceAudio(false)
-                                } else {
-                                    audioPermissionLauncher.launch(requiredAudioPermission)
-                                }
-                            },
-                            enabled = !isScanningDeviceMusic,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            ),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("rescan_device_audio_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (isScanningDeviceMusic) {
+                        if (visiblePlaylists.size < playlists.size) {
+                            item(key = "shared_loading_more") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp
                                     )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = stringResource(R.string.device_songs_rescan),
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Loading more playlists...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -521,7 +595,8 @@ fun LibraryScreen(
                     }
                 }
             }
-
+            }
+        } else {
             if (searchQuery.isNotBlank() &&
                 !isSearching &&
                 !searchError.isNullOrBlank() &&
@@ -806,15 +881,16 @@ fun LibraryScreen(
                         onToggleLike = { onToggleLike(track) },
                         onDownloadClick = { onDownloadClick(track) },
                         onShareClick = { onShareClick(track) },
-                        onArtistClick = onArtistClick
+                        onArtistClick = null
                     )
                 }
-                if (displayedTracks.size < filteredTracks.size) {
+                if (displayedTracks.size < filteredTracks.size || (canLoadMoreRemoteAll && isLoadingMoreAllTab)) {
                     item(key = "library_loading_more_${pageFilter.name}") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 12.dp),
+                                .padding(vertical = 12.dp)
+                                .testTag("library_loading_more_${pageFilter.name.lowercase()}"),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -824,7 +900,7 @@ fun LibraryScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Loading more songs (${displayedTracks.size}/${filteredTracks.size})...",
+                                text = "Loading more songs...",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -978,21 +1054,12 @@ private fun CollaborativePlaylistCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                val playlistArtist = YouTubeMusicClient.extractPrimaryArtistName(item.artist)
                                 Text(
                                     text = item.artist,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = if (playlistArtist.isNotBlank()) {
-                                        Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .clickable { onArtistClick(playlistArtist) }
-                                            .padding(vertical = 2.dp, horizontal = 2.dp)
-                                    } else {
-                                        Modifier
-                                    }
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             TextButton(

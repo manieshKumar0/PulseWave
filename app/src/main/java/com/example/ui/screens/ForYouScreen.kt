@@ -50,6 +50,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -117,9 +118,26 @@ fun ForYouScreen(
     val loadedExploreCount = (discoveryState as? UiState.Success)?.data?.explorePicks?.size ?: 0
     val loadedHeroCount = (discoveryState as? UiState.Success)?.data?.heroPicks?.size ?: 0
 
+    var wasRefreshing by remember { mutableStateOf(false) }
+
     LaunchedEffect(discoveryState) {
         if (discoveryState is UiState.Loading) {
             visibleExploreLimit = RecommendationEngine.DISCOVERY_PAGE_SIZE
+        }
+    }
+
+    LaunchedEffect(isRefreshing) {
+        if (isRefreshing) {
+            wasRefreshing = true
+        } else if (wasRefreshing) {
+            wasRefreshing = false
+            visibleExploreLimit = RecommendationEngine.DISCOVERY_PAGE_SIZE
+            if (heroRowState.firstVisibleItemIndex > 0) {
+                heroRowState.scrollToItem(0)
+            }
+            if (verticalListState.firstVisibleItemIndex > 0) {
+                verticalListState.scrollToItem(0)
+            }
         }
     }
 
@@ -147,7 +165,7 @@ fun ForYouScreen(
         }
             .distinctUntilChanged()
             .collect { (lastVisible, total) ->
-                if (total > 0 && lastVisible >= total - 5) {
+                if (total > 0 && lastVisible >= total - 4) {
                     if (visibleExploreLimit < loadedExploreCount) {
                         visibleExploreLimit = (visibleExploreLimit + RecommendationEngine.DISCOVERY_PAGE_SIZE)
                             .coerceAtMost(loadedExploreCount + RecommendationEngine.DISCOVERY_PAGE_SIZE)
@@ -428,7 +446,7 @@ fun ForYouScreen(
                                     onToggleLike = { onToggleLike(pick.track) },
                                     onDownloadClick = { onDownloadClick(pick.track) },
                                     onShareClick = { onShareClick(pick.track) },
-                                    onArtistClick = onArtistClick
+                                    onArtistClick = null
                                 )
                             }
                         }
@@ -552,7 +570,6 @@ private fun HeroRecommendationCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val heroArtist = YouTubeMusicClient.extractPrimaryArtistName(pick.track.artist)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -563,16 +580,7 @@ private fun HeroRecommendationCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = if (heroArtist.isNotBlank()) {
-                            Modifier
-                                .weight(1f, fill = false)
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { onArtistClick(heroArtist) }
-                                .padding(vertical = 2.dp, horizontal = 2.dp)
-                                .testTag("hero_artist_${pick.track.id}")
-                        } else {
-                            Modifier.weight(1f, fill = false)
-                        }
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (pick.track.genre.isNotBlank()) {
                         Text(

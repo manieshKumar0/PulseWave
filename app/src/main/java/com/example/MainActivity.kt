@@ -407,6 +407,7 @@ private fun AuthenticatedPulseApp(
     val hasMoreDiscovery by pulseViewModel.hasMoreDiscovery.collectAsStateWithLifecycle()
     val liveSonicDna by pulseViewModel.sonicDnaProfile.collectAsStateWithLifecycle()
     val libraryTracks by pulseViewModel.allLibraryTracks.collectAsStateWithLifecycle()
+    val onlineCatalogTracks by pulseViewModel.onlineCatalogTracks.collectAsStateWithLifecycle()
     val artistPageState by pulseViewModel.artistPageState.collectAsStateWithLifecycle()
     val searchResults by pulseViewModel.searchResults.collectAsStateWithLifecycle()
     val isSearching by pulseViewModel.isSearching.collectAsStateWithLifecycle()
@@ -416,6 +417,10 @@ private fun AuthenticatedPulseApp(
     val isLoadingLyrics by pulseViewModel.isLoadingLyrics.collectAsStateWithLifecycle()
     val isSyncingLocalLyrics by pulseViewModel.isSyncingLocalLyrics.collectAsStateWithLifecycle()
     val isScanningDeviceMusic by pulseViewModel.isScanningDeviceMusic.collectAsStateWithLifecycle()
+    val isRefreshingAllLibrary by pulseViewModel.isRefreshingAllLibrary.collectAsStateWithLifecycle()
+    val isLoadingMoreAllLibrary by pulseViewModel.isLoadingMoreAllLibrary.collectAsStateWithLifecycle()
+    val hasMoreAllLibrary by pulseViewModel.hasMoreAllLibrary.collectAsStateWithLifecycle()
+    val isRefreshingDownloadedLibrary by pulseViewModel.isRefreshingDownloadedLibrary.collectAsStateWithLifecycle()
     val aiTrackStory by pulseViewModel.aiTrackStory.collectAsStateWithLifecycle()
     val albumAccent by pulseViewModel.albumAccent.collectAsStateWithLifecycle()
     val offlineCacheSummary by pulseViewModel.offlineCacheSummary.collectAsStateWithLifecycle()
@@ -443,6 +448,7 @@ private fun AuthenticatedPulseApp(
     val activeRoomQueue = socialViewModel?.activeRoomQueue?.collectAsStateWithLifecycle()?.value ?: emptyList()
     val activeRoomReactions = socialViewModel?.activeRoomReactions?.collectAsStateWithLifecycle()?.value ?: emptyList()
     val activeLyricNotes = socialViewModel?.activeLyricNotes?.collectAsStateWithLifecycle()?.value ?: emptyList()
+    val isRefreshingPlaylists = socialViewModel?.isRefreshingPlaylists?.collectAsStateWithLifecycle()?.value ?: false
     val socialNotice = socialViewModel?.socialNotice?.collectAsStateWithLifecycle()?.value
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -1073,12 +1079,12 @@ private fun AuthenticatedPulseApp(
                                                     else pendingSignInFeature = "sharing tracks"
                                                 },
                                                 onRecordDwell = { track, dwell -> pulseViewModel.recordFeedCardDwell(track, dwell) },
-                                                onDismissDiscoveryTrack = { track -> pulseViewModel.dismissDiscoveryTrack(track) },
-                                                onArtistClick = { openArtistPage(it) }
+                                                onDismissDiscoveryTrack = { track -> pulseViewModel.dismissDiscoveryTrack(track) }
                                             )
 
                                             1 -> LibraryScreen(
                                                 tracks = libraryTracks,
+                                                onlineTracks = onlineCatalogTracks,
                                                 searchResults = searchResults,
                                                 isSearching = isSearching,
                                                 searchError = searchError,
@@ -1088,10 +1094,19 @@ private fun AuthenticatedPulseApp(
                                                 playlistsState = playlistsState,
                                                 syncedLibraryState = syncedLibraryState,
                                                 isScanningDeviceMusic = isScanningDeviceMusic,
+                                                isRefreshingAllTab = isRefreshingAllLibrary,
+                                                isLoadingMoreAllTab = isLoadingMoreAllLibrary,
+                                                hasMoreAllTab = hasMoreAllLibrary,
+                                                isRefreshingDownloadedTab = isRefreshingDownloadedLibrary,
+                                                isRefreshingSharedTab = isRefreshingPlaylists,
                                                 isSignedIn = isSignedIn,
                                                 isSigningIn = isSigningIn,
                                                 onSignInWithGoogle = { triggerGoogleSignIn() },
                                                 onScanDeviceAudio = { silent -> pulseViewModel.scanDeviceAudioTracks(silent) },
+                                                onRefreshAllTab = { query -> pulseViewModel.refreshAllLibraryTab(query) },
+                                                onLoadMoreAllTab = { pulseViewModel.loadMoreAllLibraryTab() },
+                                                onRefreshDownloadedTab = { pulseViewModel.refreshDownloadedLibraryTab() },
+                                                onRefreshSharedTab = { socialViewModel?.refreshCollaborativePlaylists() },
                                                 onSearchQuery = { pulseViewModel.searchTracks(it) },
                                                 onPlayTrack = { track, queue ->
                                                     pulseViewModel.playTrack(track, queue)
@@ -1114,8 +1129,7 @@ private fun AuthenticatedPulseApp(
                                                 },
                                                 onAddActiveTrackToPlaylist = { pl, t -> socialViewModel?.addTrackToPlaylist(pl, t) },
                                                 onUpvotePlaylistTrack = { pl, tid -> socialViewModel?.upvotePlaylistTrack(pl, tid) },
-                                                onRemovePlaylistTrack = { pl, tid -> socialViewModel?.removeTrackFromPlaylist(pl, tid) },
-                                                onArtistClick = { openArtistPage(it) }
+                                                onRemovePlaylistTrack = { pl, tid -> socialViewModel?.removeTrackFromPlaylist(pl, tid) }
                                             )
 
                                             2 -> if (!isSignedIn || socialViewModel == null) {
@@ -1177,8 +1191,7 @@ private fun AuthenticatedPulseApp(
                                                         socialViewModel.joinAndObservePulseRoom(room) {
                                                             navController.navigate(PulseRoomRoute(room.id))
                                                         }
-                                                    },
-                                                    onArtistClick = { openArtistPage(it) }
+                                                    }
                                                 )
                                             }
 
@@ -1267,8 +1280,7 @@ private fun AuthenticatedPulseApp(
                                     onToggleHostPlayPause = { pulseViewModel.playbackController.togglePlayPause() },
                                     onEnqueueTrack = { track -> socialViewModel?.enqueueRoomTrack(route.roomId, track) },
                                     onRemoveQueueItem = { item -> socialViewModel?.removeRoomQueueItem(route.roomId, item.id) },
-                                    onSendReaction = { emoji -> socialViewModel?.sendRoomReaction(route.roomId, emoji) },
-                                    onArtistClick = { openArtistPage(it) }
+                                    onSendReaction = { emoji -> socialViewModel?.sendRoomReaction(route.roomId, emoji) }
                                 )
                             }
 
@@ -1303,7 +1315,7 @@ private fun AuthenticatedPulseApp(
                                         if (isSignedIn) shareTargetTrack = track
                                         else pendingSignInFeature = "sharing tracks"
                                     },
-                                    onArtistClick = { openArtistPage(it) }
+                                    onArtistClick = {}
                                 )
                             }
 
@@ -1641,7 +1653,6 @@ private fun AuthenticatedPulseApp(
                                     onTogglePlay = { pulseViewModel.playbackController.togglePlayPause() },
                                     onSkipNext = { pulseViewModel.playbackController.skipNext() },
                                     onOpenNowPlaying = { showNowPlaying = true },
-                                    onArtistClick = { openArtistPage(it) },
                                     backdropLayer = backdropGraphicsLayer,
                                     backdropOriginInRoot = contentOriginInRoot,
                                     enableBackdropBlur = canUseBackdropBlur && !isExpandedScreen && !isOnSubRoute

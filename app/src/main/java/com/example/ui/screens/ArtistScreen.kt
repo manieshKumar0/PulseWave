@@ -5,11 +5,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -17,12 +19,16 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -115,6 +121,24 @@ fun ArtistScreen(
         visibleTracks.isNotEmpty()
     val spotlightTrack = if (showSpotlight) visibleTracks.first() else null
     val listTracks = if (showSpotlight) visibleTracks.drop(1) else visibleTracks
+
+    var visibleListLimit by remember(displayArtist, effectiveFilter, activeSort) {
+        mutableIntStateOf(15)
+    }
+    LaunchedEffect(listState, listTracks.size, visibleListLimit) {
+        if (listTracks.size <= visibleListLimit) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to info.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisible, total) ->
+                if (total > 0 && lastVisible >= total - 4 && visibleListLimit < listTracks.size) {
+                    visibleListLimit = (visibleListLimit + 15).coerceAtMost(listTracks.size)
+                }
+            }
+    }
 
     val bottomClearance = if (hasActiveTrack) 110.dp else 28.dp
 
@@ -247,21 +271,13 @@ fun ArtistScreen(
                 }
 
                 else -> {
+                    val displayedListTracks = listTracks.take(visibleListLimit)
                     itemsIndexed(
-                        items = listTracks,
+                        items = displayedListTracks,
                         key = { _, track -> "artist_track_${track.id}" },
                         contentType = { _, _ -> "track_row" }
                     ) { idx, track ->
                         val displayIndex = if (spotlightTrack != null) idx + 2 else idx + 1
-                        val targetCoArtist = YouTubeMusicClient.extractPrimaryArtistName(track.artist)
-                        val clickableCoArtist = if (
-                            targetCoArtist.isNotBlank() &&
-                            !targetCoArtist.equals(displayArtist, ignoreCase = true)
-                        ) {
-                            { _: String -> onArtistClick(targetCoArtist) }
-                        } else {
-                            null
-                        }
                         ArtistEditorialTrackRow(
                             indexNumber = displayIndex,
                             track = track,
@@ -272,9 +288,31 @@ fun ArtistScreen(
                             onToggleLike = { onToggleLike(track) },
                             onDownloadClick = { onDownloadClick(track) },
                             onShareClick = { onShareClick(track) },
-                            onArtistClick = clickableCoArtist,
+                            onArtistClick = null,
                             modifier = Modifier.animateItem()
                         )
+                    }
+                    if (displayedListTracks.size < listTracks.size) {
+                        item(key = "artist_loading_more") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Loading more songs...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }

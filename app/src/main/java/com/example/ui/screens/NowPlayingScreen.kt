@@ -94,6 +94,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -141,8 +142,10 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -164,7 +167,9 @@ import com.example.data.remote.YouTubeMusicClient
 import com.example.media.PlaybackUiState
 import com.example.ui.components.BeatReactiveLyricState
 import com.example.ui.components.BeatReactiveWaveformCanvas
+import com.example.ui.components.ContinuousDownloadIndicator
 import com.example.ui.components.CreatePulseRoomDialog
+import com.example.ui.components.DownloadShimmerProgressBar
 import com.example.ui.components.EqualizerControlPanel
 import com.example.ui.components.NeonSkylineBackgroundOverlay
 import com.example.ui.components.ObsidianGlassCard
@@ -439,24 +444,64 @@ fun NowPlayingScreen(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.widthIn(min = 224.dp)
                     ) {
+                        val isDownloadingTrack = downloadProgress != null
                         DropdownMenuItem(
                             text = {
-                                Text(
-                                    text = when {
-                                        downloadProgress != null -> "Downloading ${(downloadProgress * 100).roundToInt()}%"
-                                        track.isDownloaded -> "Remove Offline Download"
-                                        else -> "Download Offline"
+                                if (isDownloadingTrack) {
+                                    val progressValue = downloadProgress ?: 0f
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (progressValue < 0.04f) "Preparing…" else "Downloading",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "${(progressValue * 100).roundToInt()}%",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MintElectric
+                                            )
+                                        }
+                                        DownloadShimmerProgressBar(
+                                            progress = progressValue,
+                                            accentColor = MintElectric
+                                        )
                                     }
-                                )
+                                } else {
+                                    Text(
+                                        text = if (track.isDownloaded) "Remove Offline Download" else "Download Offline"
+                                    )
+                                }
                             },
                             leadingIcon = {
-                                Icon(
-                                    imageVector = if (track.isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                                    contentDescription = null,
-                                    tint = if (track.isDownloaded) MintElectric else MaterialTheme.colorScheme.onSurface
-                                )
+                                if (isDownloadingTrack) {
+                                    ContinuousDownloadIndicator(
+                                        progress = downloadProgress ?: 0f,
+                                        size = 22.dp,
+                                        accentColor = MintElectric
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (track.isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        tint = if (track.isDownloaded) MintElectric else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             },
-                            enabled = downloadProgress == null,
+                            colors = MenuDefaults.itemColors(
+                                disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                                disabledLeadingIconColor = MintElectric
+                            ),
+                            enabled = !isDownloadingTrack,
                             onClick = {
                                 showMoreMenu = false
                                 onDownloadClick(track)
@@ -877,18 +922,27 @@ private fun PlayerTab(
                 ) {
                     Text(
                         text = track.artist,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            lineHeightStyle = LineHeightStyle(
+                                alignment = LineHeightStyle.Alignment.Center,
+                                trim = LineHeightStyle.Trim.Both
+                            )
+                        ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                    Spacer(Modifier.width(2.dp))
+                    Spacer(Modifier.width(3.dp))
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = "Open artist page",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                        modifier = Modifier.size(18.dp)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                        modifier = Modifier
+                            .size(18.dp)
+                            .offset(y = (-1).dp)
                     )
                 }
             } else {
@@ -1991,21 +2045,12 @@ private fun UpNextQueueSheet(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        val queueArtist = YouTubeMusicClient.extractPrimaryArtistName(queued.artist)
                                         Text(
                                             text = queued.artist,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = if (queueArtist.isNotBlank()) {
-                                                Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .clickable { onArtistClick(queueArtist) }
-                                                    .padding(vertical = 2.dp, horizontal = 2.dp)
-                                            } else {
-                                                Modifier
-                                            }
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     if (isActive) {

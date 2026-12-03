@@ -549,6 +549,21 @@ class SocialRepository(
         )
     }
 
+    suspend fun refreshCollaborativePlaylists(): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            db.collection("playlists")
+                .whereArrayContains("collaboratorUids", uid)
+                .get()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun createCollaborativePlaylist(
         owner: UserProfile,
         title: String,
