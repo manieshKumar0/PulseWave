@@ -169,7 +169,6 @@ import com.example.ui.components.BeatReactiveLyricState
 import com.example.ui.components.BeatReactiveWaveformCanvas
 import com.example.ui.components.ContinuousDownloadIndicator
 import com.example.ui.components.CreatePulseRoomDialog
-import com.example.ui.components.DownloadShimmerProgressBar
 import com.example.ui.components.EqualizerControlPanel
 import com.example.ui.components.NeonSkylineBackgroundOverlay
 import com.example.ui.components.ObsidianGlassCard
@@ -449,31 +448,22 @@ fun NowPlayingScreen(
                             text = {
                                 if (isDownloadingTrack) {
                                     val progressValue = downloadProgress ?: 0f
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                                        modifier = Modifier.fillMaxWidth()
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = if (progressValue < 0.04f) "Preparing…" else "Downloading",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = "${(progressValue * 100).roundToInt()}%",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MintElectric
-                                            )
-                                        }
-                                        DownloadShimmerProgressBar(
-                                            progress = progressValue,
-                                            accentColor = MintElectric
+                                        Text(
+                                            text = if (progressValue < 0.04f) "Preparing…" else "Downloading",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${(progressValue * 100).roundToInt()}%",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MintElectric
                                         )
                                     }
                                 } else {

@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -11,16 +9,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -31,30 +22,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,11 +47,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,7 +56,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -100,211 +81,20 @@ import com.example.ui.theme.LocalThemeLightFraction
 import com.example.ui.theme.MintElectric
 import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.theme.UltravioletPulse
-import kotlin.math.roundToInt
-
-enum class ArtistFilterMode(val label: String) {
-    ALL("All"),
-    LIKED("Favorites"),
-    OFFLINE("Offline")
-}
-
-enum class ArtistSortMode(val label: String) {
-    FEATURED("Featured"),
-    TITLE_AZ("A–Z"),
-    SHORTEST("Shortest")
-}
-
-@Composable
-internal fun ArtistFloatingTopBar(
-    displayArtist: String,
-    artworkUrl: String,
-    collapseFraction: Float,
-    isLoading: Boolean,
-    offlineMode: Boolean,
-    isArtistPlaying: Boolean,
-    onBack: () -> Unit,
-    onRefresh: () -> Unit,
-    onQuickPlay: () -> Unit,
-    canQuickPlay: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val pillAlpha by animateFloatAsState(
-        targetValue = collapseFraction.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "artist_sticky_pill_alpha"
-    )
-    val bgGlass = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f + (0.20f * pillAlpha))
-    val borderGlass = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f + (0.18f * pillAlpha))
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = bgGlass,
-            border = BorderStroke(1.dp, borderGlass),
-            tonalElevation = 4.dp,
-            modifier = Modifier.size(48.dp)
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("artist_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = collapseFraction > 0.42f,
-            enter = fadeIn(tween(190)) + slideInVertically(tween(220)) { -it / 3 },
-            exit = fadeOut(tween(150)) + slideOutVertically(tween(160)) { -it / 3 },
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 10.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
-                tonalElevation = 6.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(enabled = canQuickPlay, onClick = onQuickPlay)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 6.dp, end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        if (artworkUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = artworkUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-                    Text(
-                        text = displayArtist,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = PlayfairDisplayFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (isArtistPlaying) {
-                        MiniWaveformBars(
-                            isPlaying = true,
-                            positionMs = 0L,
-                            bpm = 120,
-                            beatEnergy = 0.65f,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else if (canQuickPlay) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Play $displayArtist",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        Surface(
-            shape = CircleShape,
-            color = bgGlass,
-            border = BorderStroke(1.dp, borderGlass),
-            tonalElevation = 4.dp,
-            modifier = Modifier.size(48.dp)
-        ) {
-            IconButton(
-                onClick = onRefresh,
-                enabled = !isLoading && !offlineMode,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("artist_refresh_button")
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh artist songs",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 internal fun ArtistHeroStage(
     displayArtist: String,
     artworkUrl: String,
     subtitle: String,
-    tracks: List<Track>,
+    trackCount: Int,
     isLoading: Boolean,
-    offlineMode: Boolean,
     isArtistPlaying: Boolean,
     parallaxOffsetPx: Float,
     heroScrollFraction: Float,
     modifier: Modifier = Modifier
 ) {
-    val bgColor = MaterialTheme.colorScheme.background
     val primaryColor = MaterialTheme.colorScheme.primary
-    val lightFraction = LocalThemeLightFraction.current
-
-    val vinylRotation = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isArtistPlaying) {
-        if (!isArtistPlaying) return@LaunchedEffect
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (lastNanos != 0L) {
-                    val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    vinylRotation.value = (vinylRotation.value + dtSec * 36f) % 360f
-                }
-                lastNanos = frameNanos
-            }
-        }
-    }
 
     val ringPulseTransition = rememberInfiniteTransition(label = "artist_stage_aura")
     val auraPulse by ringPulseTransition.animateFloat(
@@ -317,40 +107,30 @@ internal fun ArtistHeroStage(
         label = "artist_aura_pulse"
     )
 
-    val likedCount = remember(tracks) { tracks.count { it.isLiked } }
-    val offlineCount = remember(tracks) { tracks.count { it.isDownloaded } }
-    val totalMinutes = remember(tracks) {
-        (tracks.sumOf { it.durationMs.coerceAtLeast(0L) } / 60_000L).toInt()
-    }
-    val topGenre = remember(tracks) {
-        tracks
-            .map { it.genre.trim() }
-            .filter { it.isNotBlank() && !it.equals("Stream", ignoreCase = true) }
-            .groupingBy { it }
-            .eachCount()
-            .maxByOrNull { it.value }
-            ?.key
-            .orEmpty()
-    }
-
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(332.dp)
     ) {
-        // Parallax atmospheric artwork backdrop bleeding seamlessly into background
+        // Full-bleed edge-to-edge artist image extending all the way under the status bar
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            primaryColor.copy(alpha = 0.22f),
-                            UltravioletPulse.copy(alpha = 0.14f),
-                            bgColor
+                .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+                .then(
+                    if (artworkUrl.isBlank()) {
+                        Modifier.background(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    primaryColor.copy(alpha = 0.28f),
+                                    UltravioletPulse.copy(alpha = 0.22f),
+                                    Color.Black.copy(alpha = 0.78f)
+                                )
+                            )
                         )
-                    )
+                    } else {
+                        Modifier
+                    }
                 )
         ) {
             if (artworkUrl.isNotBlank()) {
@@ -358,255 +138,138 @@ internal fun ArtistHeroStage(
                     model = artworkUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            translationY = parallaxOffsetPx * 0.42f
-                            val scale = 1.04f + (0.06f * (1f - heroScrollFraction))
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = (0.58f - (0.35f * heroScrollFraction)).coerceIn(0.15f, 0.65f)
+                            translationY = parallaxOffsetPx * 0.36f
+                            alpha = (0.98f - (0.36f * heroScrollFraction)).coerceIn(0.32f, 0.98f)
                         }
                 )
             }
 
-            // Acoustic contour wave rings & editorial gradient scrim
+            // Subtle contour rings + minimal low-opacity black scrim ONLY at the very bottom for artist name contrast
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        val ringCenter = Offset(size.width * 0.78f, size.height * 0.38f)
+                        val ringCenter = Offset(size.width * 0.78f, size.height * 0.36f)
                         val pulseShift = if (isArtistPlaying) auraPulse * 10.dp.toPx() else auraPulse * 4.dp.toPx()
                         listOf(64.dp, 106.dp, 152.dp).forEachIndexed { idx, radiusDp ->
                             drawCircle(
                                 color = primaryColor.copy(
-                                    alpha = ((0.18f - idx * 0.045f) * (1f - heroScrollFraction * 0.6f)).coerceAtLeast(0.02f)
+                                    alpha = ((0.14f - idx * 0.035f) * (1f - heroScrollFraction * 0.6f)).coerceAtLeast(0.02f)
                                 ),
                                 radius = radiusDp.toPx() + pulseShift * (idx + 1) * 0.45f,
                                 center = ringCenter,
-                                style = Stroke(width = 1.1.dp.toPx())
+                                style = Stroke(width = 1.dp.toPx())
                             )
                         }
                     }
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.00f to bgColor.copy(alpha = 0.28f + 0.14f * lightFraction),
-                                0.36f to bgColor.copy(alpha = 0.42f),
-                                0.74f to bgColor.copy(alpha = 0.88f),
-                                1.00f to bgColor
+                                0.00f to Color.Transparent,
+                                0.62f to Color.Transparent,
+                                0.78f to Color.Black.copy(alpha = 0.20f),
+                                0.91f to Color.Black.copy(alpha = 0.46f),
+                                1.00f to Color.Black.copy(alpha = 0.64f)
                             )
                         )
                     )
             )
         }
 
-        // Grid-breaking editorial identity anchored bottom-left
+        // Editorial identity anchored bottom-left
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 12.dp)
+                .padding(bottom = 14.dp)
                 .graphicsLayer {
                     alpha = (1f - heroScrollFraction * 0.85f).coerceIn(0.15f, 1f)
                     translationY = -parallaxOffsetPx * 0.12f
                 },
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                // Sculpted square-rounded portrait + peeking spinning vinyl record
-                Box(
-                    modifier = Modifier.width(136.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    // Grooved vinyl disc peeking from behind the portrait sleeve
-                    Canvas(
-                        modifier = Modifier
-                            .offset(x = 38.dp)
-                            .size(92.dp)
-                            .graphicsLayer { rotationZ = vinylRotation.value }
-                    ) {
-                        val r = size.minDimension / 2f
-                        val c = Offset(size.width / 2f, size.height / 2f)
-                        drawCircle(
-                            brush = Brush.sweepGradient(
-                                colors = listOf(
-                                    Color(0xFF14171C),
-                                    Color(0xFF282E38),
-                                    Color(0xFF12151A),
-                                    Color(0xFF2B323D),
-                                    Color(0xFF14171C)
-                                ),
-                                center = c
-                            ),
-                            radius = r,
-                            center = c
-                        )
-                        listOf(0.84f, 0.70f, 0.56f).forEach { factor ->
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.10f),
-                                radius = r * factor,
-                                center = c,
-                                style = Stroke(width = 0.9.dp.toPx())
-                            )
-                        }
-                        drawCircle(
-                            color = primaryColor,
-                            radius = r * 0.30f,
-                            center = c
-                        )
-                        drawCircle(
-                            color = bgColor,
-                            radius = r * 0.08f,
-                            center = c
-                        )
-                    }
+            Text(
+                text = displayArtist,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontFamily = PlayfairDisplayFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontStyle = FontStyle.Normal,
+                    fontSize = 36.sp,
+                    lineHeight = 40.sp,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 10f
+                    )
+                ),
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("artist_header_name")
+            )
 
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(
-                            width = 1.6.dp,
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    primaryColor.copy(alpha = 0.85f),
-                                    MintElectric.copy(alpha = 0.55f),
-                                    UltravioletPulse.copy(alpha = 0.55f)
-                                )
-                            )
+            val eyebrowText = when {
+                subtitle.isNotBlank() -> subtitle.uppercase()
+                isArtistPlaying -> "NOW SPINNING"
+                else -> "ARTIST CATALOG"
+            }
+            val totalTracksLabel = when {
+                trackCount > 0 -> if (trackCount == 1) "1 TRACK" else "$trackCount TRACKS"
+                !isLoading -> "0 TRACKS"
+                else -> null
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.44f),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.24f)),
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Text(
+                        text = eyebrowText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            letterSpacing = 1.2.sp,
+                            fontWeight = FontWeight.Bold
                         ),
-                        shadowElevation = 10.dp,
-                        modifier = Modifier.size(100.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Person,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f),
-                                modifier = Modifier.size(40.dp)
-                            )
-                            if (artworkUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = artworkUrl,
-                                    contentDescription = "$displayArtist portrait",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
-                    }
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
                 }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val eyebrowText = when {
-                        subtitle.isNotBlank() -> subtitle.uppercase()
-                        isArtistPlaying -> "NOW SPINNING"
-                        else -> "ARTIST CATALOG"
-                    }
+                if (totalTracksLabel != null) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = primaryColor.copy(alpha = 0.16f),
-                        border = BorderStroke(0.75.dp, primaryColor.copy(alpha = 0.34f))
+                        color = Color.Black.copy(alpha = 0.44f),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.24f))
                     ) {
                         Text(
-                            text = eyebrowText,
+                            text = totalTracksLabel,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 10.sp,
-                                letterSpacing = 1.2.sp,
+                                letterSpacing = 1.1.sp,
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = primaryColor,
+                            color = Color.White.copy(alpha = 0.92f),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                         )
                     }
-
-                    Text(
-                        text = displayArtist,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontFamily = PlayfairDisplayFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontStyle = FontStyle.Normal,
-                            fontSize = 31.sp,
-                            lineHeight = 35.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("artist_header_name")
-                    )
-                }
-            }
-
-            // Sonic Signature Metadata Strip
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val trackCountLabel = when (val c = tracks.size) {
-                    0 -> if (isLoading) "Syncing catalog..." else "0 tracks"
-                    1 -> "1 track"
-                    else -> "$c tracks"
-                }
-                ArtistMetaChip(text = trackCountLabel, accent = primaryColor)
-                if (totalMinutes > 0) {
-                    val runtimeText = if (totalMinutes >= 60) {
-                        "${totalMinutes / 60}h ${totalMinutes % 60}m"
-                    } else {
-                        "${totalMinutes}m runtime"
-                    }
-                    ArtistMetaChip(text = runtimeText)
-                }
-                if (topGenre.isNotBlank()) {
-                    ArtistMetaChip(text = topGenre)
-                }
-                if (likedCount > 0) {
-                    ArtistMetaChip(text = "$likedCount liked", accent = CoralWave)
-                }
-                if (offlineCount > 0) {
-                    ArtistMetaChip(text = "$offlineCount offline", accent = MintElectric)
-                }
-                if (offlineMode) {
-                    ArtistMetaChip(text = "Offline mode")
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ArtistMetaChip(
-    text: String,
-    accent: Color? = null
-) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = (accent ?: MaterialTheme.colorScheme.surface).copy(
-            alpha = if (accent != null) 0.14f else 0.78f
-        ),
-        border = BorderStroke(
-            width = 0.8.dp,
-            color = (accent ?: MaterialTheme.colorScheme.outline).copy(alpha = 0.34f)
-        )
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-            color = accent ?: MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-        )
     }
 }
 
@@ -614,153 +277,39 @@ private fun ArtistMetaChip(
 internal fun ArtistControlDock(
     tracksEmpty: Boolean,
     isArtistPlaying: Boolean,
-    activeFilter: ArtistFilterMode,
-    activeSort: ArtistSortMode,
-    hasLiked: Boolean,
-    hasOffline: Boolean,
     onPlayAll: () -> Unit,
-    onShuffleAll: () -> Unit,
-    onSelectFilter: (ArtistFilterMode) -> Unit,
-    onCycleSort: () -> Unit
+    onShuffleAll: () -> Unit
 ) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MagneticActionPill(
-                text = if (isArtistPlaying) "Playing Artist" else "Play All",
-                icon = Icons.Rounded.PlayArrow,
-                filled = true,
-                enabled = !tracksEmpty,
-                showWaveform = isArtistPlaying,
-                onClick = onPlayAll,
-                modifier = Modifier
-                    .weight(1.25f)
-                    .testTag("artist_play_all_button")
-            )
+        MagneticActionPill(
+            text = if (isArtistPlaying) "Playing Artist" else "Play All",
+            icon = Icons.Rounded.PlayArrow,
+            filled = true,
+            enabled = !tracksEmpty,
+            showWaveform = isArtistPlaying,
+            onClick = onPlayAll,
+            modifier = Modifier
+                .weight(1.25f)
+                .testTag("artist_play_all_button")
+        )
 
-            MagneticActionPill(
-                text = "Shuffle",
-                icon = Icons.Rounded.Shuffle,
-                filled = false,
-                enabled = !tracksEmpty,
-                showWaveform = false,
-                onClick = onShuffleAll,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("artist_shuffle_button")
-            )
-        }
-
-        if (!tracksEmpty) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val filterChoices = buildList {
-                    add(ArtistFilterMode.ALL)
-                    if (hasLiked) add(ArtistFilterMode.LIKED)
-                    if (hasOffline) add(ArtistFilterMode.OFFLINE)
-                }
-                if (filterChoices.size > 1) {
-                    filterChoices.forEach { mode ->
-                        val selected = activeFilter == mode
-                        val chipBg by animateColorAsState(
-                            targetValue = if (selected) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                            } else {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                            },
-                            animationSpec = tween(200),
-                            label = "artist_filter_bg"
-                        )
-                        val chipBorder by animateColorAsState(
-                            targetValue = if (selected) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                            } else {
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
-                            },
-                            animationSpec = tween(200),
-                            label = "artist_filter_border"
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = chipBg,
-                            border = BorderStroke(1.dp, chipBorder),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { onSelectFilter(mode) }
-                                .testTag("artist_filter_${mode.name.lowercase()}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp)
-                            ) {
-                                Text(
-                                    text = mode.label,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                    ),
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.weight(1f))
-
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)),
-                    modifier = Modifier
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onCycleSort)
-                        .testTag("artist_sort_button")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Sort,
-                            contentDescription = "Sort tracks",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        AnimatedContent(
-                            targetState = activeSort.label,
-                            transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(120))) },
-                            label = "artist_sort_label"
-                        ) { label ->
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        MagneticActionPill(
+            text = "Shuffle",
+            icon = Icons.Rounded.Shuffle,
+            filled = false,
+            enabled = !tracksEmpty,
+            showWaveform = false,
+            onClick = onShuffleAll,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("artist_shuffle_button")
+        )
     }
 }
 
@@ -845,170 +394,6 @@ private fun MagneticActionPill(
                 color = fgColor,
                 maxLines = 1
             )
-        }
-    }
-}
-
-@Composable
-internal fun ArtistSpotlightCard(
-    track: Track,
-    isActive: Boolean,
-    isPlaying: Boolean,
-    downloadProgress: Float?,
-    onPlay: () -> Unit,
-    onToggleLike: () -> Unit,
-    onDownloadClick: () -> Unit,
-    onShareClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val primaryColor = MaterialTheme.colorScheme.primary
-    ObsidianGlassCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .testTag("artist_spotlight_card"),
-        cornerRadius = 24.dp,
-        accentTint = if (isActive) primaryColor else UltravioletPulse,
-        onClick = onPlay
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                primaryColor.copy(alpha = if (isActive) 0.22f else 0.12f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.18f, size.height * 0.3f),
-                            radius = size.maxDimension * 0.72f
-                        )
-                    )
-                }
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = primaryColor.copy(alpha = 0.16f),
-                    border = BorderStroke(0.75.dp, primaryColor.copy(alpha = 0.35f))
-                ) {
-                    Text(
-                        text = if (isActive && isPlaying) "SPINNING SPOTLIGHT" else "FEATURED PICK",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            letterSpacing = 1.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = primaryColor,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                    )
-                }
-                Text(
-                    text = formatTrackDuration(track.durationMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(modifier = Modifier.size(68.dp)) {
-                    TrackArtworkThumb(
-                        artworkUrl = track.displayArtworkUri,
-                        title = track.title,
-                        modifier = Modifier.fillMaxSize(),
-                        cornerRadius = 18.dp
-                    )
-                    if (isActive && isPlaying) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color.Black.copy(alpha = 0.44f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            MiniWaveformBars(
-                                isPlaying = true,
-                                positionMs = 0L,
-                                bpm = track.bpm,
-                                beatEnergy = 0.75f,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontFamily = PlayfairDisplayFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 19.sp
-                        ),
-                        color = if (isActive) primaryColor else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = primaryColor,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onPlay)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Play ${track.title}",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (isActive && isPlaying) "Playing" else "Play Now",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                    }
-                }
-
-                TrackActionCluster(
-                    track = track,
-                    downloadProgress = downloadProgress,
-                    onToggleLike = onToggleLike,
-                    onDownloadClick = onDownloadClick,
-                    onShareClick = onShareClick
-                )
-            }
         }
     }
 }
@@ -1275,7 +660,7 @@ internal fun ArtistEmptyOrErrorCard(
                 text = when {
                     offlineMode -> "Turn off Offline Mode to fetch $displayArtist's catalog from YouTube Music."
                     errorMessage != null -> errorMessage
-                    else -> "Try switching filters or refreshing to search again."
+                    else -> "Try refreshing to search again."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

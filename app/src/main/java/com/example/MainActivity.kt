@@ -170,8 +170,7 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.PulseRoomScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.SocialGuestGateScreen
-import com.example.ui.screens.SocialHubScreen
+import com.example.ui.screens.SocialToBeImplementedScreen
 import com.example.ui.screens.VisualizerSettingsScreen
 import com.example.ui.theme.LocalThemeLightFraction
 import com.example.ui.theme.PulseWaveTheme
@@ -1021,8 +1020,7 @@ private fun AuthenticatedPulseApp(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxSize()
-                            .statusBarsPadding(),
+                            .fillMaxSize(),
                         contentAlignment = Alignment.TopCenter
                     ) {
                         NavHost(
@@ -1036,7 +1034,9 @@ private fun AuthenticatedPulseApp(
                                     beyondViewportPageCount = 0,
                                     userScrollEnabled = false,
                                     key = { it },
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .statusBarsPadding()
                                 ) { page ->
                                     Box(
                                         modifier = Modifier
@@ -1132,68 +1132,7 @@ private fun AuthenticatedPulseApp(
                                                 onRemovePlaylistTrack = { pl, tid -> socialViewModel?.removeTrackFromPlaylist(pl, tid) }
                                             )
 
-                                            2 -> if (!isSignedIn || socialViewModel == null) {
-                                                SocialGuestGateScreen(
-                                                    isSigningIn = isSigningIn,
-                                                    onSignInWithGoogle = { triggerGoogleSignIn() }
-                                                )
-                                            } else {
-                                                SocialHubScreen(
-                                                    currentUserId = uid,
-                                                    currentUserProfile = currentUserProfile,
-                                                    mySonicDna = sonicDna,
-                                                    activeTrack = activeTrack,
-                                                    activeSoundscapeName = activeSoundscape.name,
-                                                    libraryTracks = libraryTracks,
-                                                    discoverableUsersState = discoverableUsersState,
-                                                    friendRequestsState = friendRequestsState,
-                                                    feedPostsState = feedPostsState,
-                                                    activePostComments = activePostComments,
-                                                    conversationsState = conversationsState,
-                                                    activeMessages = activeMessages,
-                                                    activeRoomsState = activeRoomsState,
-                                                    computeTasteCompatibility = { socialViewModel.computeTasteCompatibility(it) },
-                                                    defaultRoomName = defaultRoomName,
-                                                    onPlayTrack = { track -> pulseViewModel.playTrack(track, listOf(track)) },
-                                                    onPublishPost = { track, cap, quote, preset ->
-                                                        socialViewModel.publishPost(track, cap, "TRACK", quote, preset)
-                                                    },
-                                                    onTogglePostLike = { socialViewModel.togglePostLike(it) },
-                                                    onOpenPostComments = { socialViewModel.openPostComments(it) },
-                                                    onAddPostComment = { post, text -> socialViewModel.addPostComment(post, text) },
-                                                    onSendFriendRequest = { socialViewModel.sendFriendRequest(it) },
-                                                    onAcceptFriendRequest = { socialViewModel.acceptFriendRequest(it) },
-                                                    onCreateTasteBlend = { friend ->
-                                                        socialViewModel.createTasteBlendPlaylist(friend, libraryTracks)
-                                                    },
-                                                    onOpenConversation = { socialViewModel.openConversation(it) },
-                                                    onSendDm = { recipient, text, track, type, presetName ->
-                                                        socialViewModel.sendDm(
-                                                            recipient = recipient,
-                                                            text = text,
-                                                            attachedTrack = track,
-                                                            attachmentType = type,
-                                                            presetName = presetName
-                                                        )
-                                                    },
-                                                    onCreatePulseRoom = { roomName, moodTag, seedTrack ->
-                                                        pulseViewModel.playTrack(seedTrack)
-                                                        socialViewModel.createAndJoinPulseRoom(
-                                                            roomName = roomName,
-                                                            moodTag = moodTag,
-                                                            track = seedTrack,
-                                                            soundscapePreset = activeSoundscape.name
-                                                        ) { createdRoomId ->
-                                                            navController.navigate(PulseRoomRoute(createdRoomId))
-                                                        }
-                                                    },
-                                                    onJoinPulseRoom = { room ->
-                                                        socialViewModel.joinAndObservePulseRoom(room) {
-                                                            navController.navigate(PulseRoomRoute(room.id))
-                                                        }
-                                                    }
-                                                )
-                                            }
+                                            2 -> SocialToBeImplementedScreen()
 
                                             else -> {
                                                 val syncedCount = (syncedLibraryState as? UiState.Success)?.data?.size ?: 0
@@ -1250,38 +1189,44 @@ private fun AuthenticatedPulseApp(
                                         socialViewModel.observePulseRoomSession(route.roomId)
                                     }
                                 }
-                                PulseRoomScreen(
-                                    roomId = route.roomId,
-                                    currentUserId = uid,
-                                    room = activeRoom,
-                                    queue = activeRoomQueue,
-                                    reactions = activeRoomReactions,
-                                    playbackState = roomPlaybackState,
-                                    libraryTracks = libraryTracks,
-                                    onBack = { navController.popBackStack() },
-                                    onEndOrLeaveRoom = {
-                                        socialViewModel?.endOrLeavePulseRoom(activeRoom) {
-                                            navController.popBackStack()
-                                        } ?: navController.popBackStack()
-                                    },
-                                    onRenameRoom = { newName ->
-                                        socialViewModel?.renamePulseRoom(route.roomId, newName)
-                                    },
-                                    onSyncListenerPlayback = { track, playing, posMs, preset ->
-                                        pulseViewModel.playbackController.syncToRoomPlayback(track, playing, posMs)
-                                        preset?.let { pulseViewModel.applySoundscapePreset(it) }
-                                    },
-                                    onHostBroadcastPlayback = { track, playing, posMs, presetName ->
-                                        if (roomPlaybackState.currentTrack?.id != track.id) {
-                                            pulseViewModel.playTrack(track)
-                                        }
-                                        socialViewModel?.syncHostRoomState(route.roomId, track, playing, posMs, presetName)
-                                    },
-                                    onToggleHostPlayPause = { pulseViewModel.playbackController.togglePlayPause() },
-                                    onEnqueueTrack = { track -> socialViewModel?.enqueueRoomTrack(route.roomId, track) },
-                                    onRemoveQueueItem = { item -> socialViewModel?.removeRoomQueueItem(route.roomId, item.id) },
-                                    onSendReaction = { emoji -> socialViewModel?.sendRoomReaction(route.roomId, emoji) }
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .statusBarsPadding()
+                                ) {
+                                    PulseRoomScreen(
+                                        roomId = route.roomId,
+                                        currentUserId = uid,
+                                        room = activeRoom,
+                                        queue = activeRoomQueue,
+                                        reactions = activeRoomReactions,
+                                        playbackState = roomPlaybackState,
+                                        libraryTracks = libraryTracks,
+                                        onBack = { navController.popBackStack() },
+                                        onEndOrLeaveRoom = {
+                                            socialViewModel?.endOrLeavePulseRoom(activeRoom) {
+                                                navController.popBackStack()
+                                            } ?: navController.popBackStack()
+                                        },
+                                        onRenameRoom = { newName ->
+                                            socialViewModel?.renamePulseRoom(route.roomId, newName)
+                                        },
+                                        onSyncListenerPlayback = { track, playing, posMs, preset ->
+                                            pulseViewModel.playbackController.syncToRoomPlayback(track, playing, posMs)
+                                            preset?.let { pulseViewModel.applySoundscapePreset(it) }
+                                        },
+                                        onHostBroadcastPlayback = { track, playing, posMs, presetName ->
+                                            if (roomPlaybackState.currentTrack?.id != track.id) {
+                                                pulseViewModel.playTrack(track)
+                                            }
+                                            socialViewModel?.syncHostRoomState(route.roomId, track, playing, posMs, presetName)
+                                        },
+                                        onToggleHostPlayPause = { pulseViewModel.playbackController.togglePlayPause() },
+                                        onEnqueueTrack = { track -> socialViewModel?.enqueueRoomTrack(route.roomId, track) },
+                                        onRemoveQueueItem = { item -> socialViewModel?.removeRoomQueueItem(route.roomId, item.id) },
+                                        onSendReaction = { emoji -> socialViewModel?.sendRoomReaction(route.roomId, emoji) }
+                                    )
+                                }
                             }
 
                             composable<ArtistRoute> { entry ->
@@ -1333,7 +1278,8 @@ private fun AuthenticatedPulseApp(
                                         pulseViewModel.setVisualizerTuning(motion, intensity)
                                     },
                                     onResetVisualizerSettings = { pulseViewModel.resetVisualizerSettings() },
-                                    onBack = { navController.popBackStack() }
+                                    onBack = { navController.popBackStack() },
+                                    modifier = Modifier.statusBarsPadding()
                                 )
                             }
                         }

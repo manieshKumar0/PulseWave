@@ -97,6 +97,25 @@ import com.example.ui.theme.UltravioletPulse
 import com.example.ui.viewmodel.UiState
 
 @Composable
+fun SocialToBeImplementedScreen(
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "To Be Implemented...",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("social_to_be_implemented_text")
+        )
+    }
+}
+
+@Composable
 fun SocialGuestGateScreen(
     isSigningIn: Boolean,
     onSignInWithGoogle: () -> Unit,

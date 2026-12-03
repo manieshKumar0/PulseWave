@@ -23,9 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -36,7 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Track
-import com.example.data.remote.YouTubeMusicClient
 import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.viewmodel.ArtistPageUiState
 
@@ -67,7 +64,7 @@ fun ArtistScreen(
     val shimmerBrush = rememberArtistShimmerBrush()
     val listState = rememberLazyListState()
     val density = LocalDensity.current
-    val heroHeightPx = remember(density) { with(density) { 290.dp.toPx() } }
+    val heroHeightPx = remember(density) { with(density) { 310.dp.toPx() } }
 
     val parallaxOffsetPx by remember {
         derivedStateOf {
@@ -80,49 +77,16 @@ fun ArtistScreen(
     val heroScrollFraction by remember {
         derivedStateOf { (parallaxOffsetPx / heroHeightPx).coerceIn(0f, 1f) }
     }
-    val collapseFraction by remember {
-        derivedStateOf { (heroScrollFraction * 1.25f).coerceIn(0f, 1f) }
-    }
 
-    var activeFilter by rememberSaveable(artistName) { mutableStateOf(ArtistFilterMode.ALL) }
-    var activeSort by rememberSaveable(artistName) { mutableStateOf(ArtistSortMode.FEATURED) }
-
-    val hasLiked = remember(state.tracks) { state.tracks.any { it.isLiked } }
-    val hasOffline = remember(state.tracks) { state.tracks.any { it.isDownloaded } }
-
-    // Reset filter back to ALL cleanly if the last liked/offline track was toggled off
-    val effectiveFilter = when (activeFilter) {
-        ArtistFilterMode.LIKED -> if (hasLiked) ArtistFilterMode.LIKED else ArtistFilterMode.ALL
-        ArtistFilterMode.OFFLINE -> if (hasOffline) ArtistFilterMode.OFFLINE else ArtistFilterMode.ALL
-        ArtistFilterMode.ALL -> ArtistFilterMode.ALL
-    }
-
-    val visibleTracks = remember(state.tracks, effectiveFilter, activeSort) {
-        val filtered = when (effectiveFilter) {
-            ArtistFilterMode.ALL -> state.tracks
-            ArtistFilterMode.LIKED -> state.tracks.filter { it.isLiked }
-            ArtistFilterMode.OFFLINE -> state.tracks.filter { it.isDownloaded }
-        }
-        when (activeSort) {
-            ArtistSortMode.FEATURED -> filtered
-            ArtistSortMode.TITLE_AZ -> filtered.sortedBy { it.title.lowercase() }
-            ArtistSortMode.SHORTEST -> filtered.sortedBy {
-                it.durationMs.takeIf { d -> d > 0L } ?: Long.MAX_VALUE
-            }
-        }
-    }
+    val visibleTracks = state.tracks
 
     val isArtistPlaying = remember(isPlaying, activeTrackId, state.tracks) {
         isPlaying && activeTrackId != null && state.tracks.any { it.id == activeTrackId }
     }
 
-    val showSpotlight = effectiveFilter == ArtistFilterMode.ALL &&
-        activeSort == ArtistSortMode.FEATURED &&
-        visibleTracks.isNotEmpty()
-    val spotlightTrack = if (showSpotlight) visibleTracks.first() else null
-    val listTracks = if (showSpotlight) visibleTracks.drop(1) else visibleTracks
+    val listTracks = visibleTracks
 
-    var visibleListLimit by remember(displayArtist, effectiveFilter, activeSort) {
+    var visibleListLimit by remember(displayArtist) {
         mutableIntStateOf(15)
     }
     LaunchedEffect(listState, listTracks.size, visibleListLimit) {
@@ -158,9 +122,8 @@ fun ArtistScreen(
                     displayArtist = displayArtist,
                     artworkUrl = heroArtwork,
                     subtitle = state.subtitle,
-                    tracks = state.tracks,
+                    trackCount = state.tracks.size,
                     isLoading = state.isLoading,
-                    offlineMode = offlineMode,
                     isArtistPlaying = isArtistPlaying,
                     parallaxOffsetPx = parallaxOffsetPx,
                     heroScrollFraction = heroScrollFraction
@@ -171,42 +134,18 @@ fun ArtistScreen(
                 ArtistControlDock(
                     tracksEmpty = state.tracks.isEmpty(),
                     isArtistPlaying = isArtistPlaying,
-                    activeFilter = effectiveFilter,
-                    activeSort = activeSort,
-                    hasLiked = hasLiked,
-                    hasOffline = hasOffline,
                     onPlayAll = {
-                        val queue = visibleTracks.ifEmpty { state.tracks }
+                        val queue = visibleTracks
                         val first = queue.firstOrNull() ?: return@ArtistControlDock
                         onPlayTrack(first, queue)
                     },
                     onShuffleAll = {
-                        val queue = visibleTracks.ifEmpty { state.tracks }
+                        val queue = visibleTracks
                         if (queue.isEmpty()) return@ArtistControlDock
                         val shuffled = queue.shuffled()
                         onPlayTrack(shuffled.first(), shuffled)
-                    },
-                    onSelectFilter = { activeFilter = it },
-                    onCycleSort = {
-                        val values = ArtistSortMode.entries
-                        activeSort = values[(activeSort.ordinal + 1) % values.size]
                     }
                 )
-            }
-
-            if (spotlightTrack != null) {
-                item(key = "artist_spotlight_${spotlightTrack.id}", contentType = "artist_spotlight") {
-                    ArtistSpotlightCard(
-                        track = spotlightTrack,
-                        isActive = spotlightTrack.id == activeTrackId,
-                        isPlaying = isPlaying,
-                        downloadProgress = downloadProgress[spotlightTrack.id],
-                        onPlay = { onPlayTrack(spotlightTrack, visibleTracks) },
-                        onToggleLike = { onToggleLike(spotlightTrack) },
-                        onDownloadClick = { onDownloadClick(spotlightTrack) },
-                        onShareClick = { onShareClick(spotlightTrack) }
-                    )
-                }
             }
 
             if (listTracks.isNotEmpty() || (state.tracks.isNotEmpty() && state.isLoading)) {
@@ -219,11 +158,7 @@ fun ArtistScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (spotlightTrack != null) {
-                                "Catalog"
-                            } else {
-                                "Songs by $displayArtist"
-                            },
+                            text = "Catalog",
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontFamily = PlayfairDisplayFontFamily,
                                 fontWeight = FontWeight.Bold
@@ -277,9 +212,8 @@ fun ArtistScreen(
                         key = { _, track -> "artist_track_${track.id}" },
                         contentType = { _, _ -> "track_row" }
                     ) { idx, track ->
-                        val displayIndex = if (spotlightTrack != null) idx + 2 else idx + 1
                         ArtistEditorialTrackRow(
-                            indexNumber = displayIndex,
+                            indexNumber = idx + 1,
                             track = track,
                             isActive = track.id == activeTrackId,
                             isPlaying = isPlaying,
@@ -317,24 +251,5 @@ fun ArtistScreen(
                 }
             }
         }
-
-        // Pinned translucent glass top bar with smooth scroll-reactive collapsing artist pill
-        ArtistFloatingTopBar(
-            displayArtist = displayArtist,
-            artworkUrl = heroArtwork,
-            collapseFraction = collapseFraction,
-            isLoading = state.isLoading,
-            offlineMode = offlineMode,
-            isArtistPlaying = isArtistPlaying,
-            onBack = onBack,
-            onRefresh = onRefresh,
-            canQuickPlay = state.tracks.isNotEmpty(),
-            onQuickPlay = {
-                val queue = visibleTracks.ifEmpty { state.tracks }
-                val first = queue.firstOrNull() ?: return@ArtistFloatingTopBar
-                onPlayTrack(first, queue)
-            },
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
     }
 }

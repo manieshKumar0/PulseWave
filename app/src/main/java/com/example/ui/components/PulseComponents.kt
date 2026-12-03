@@ -1526,15 +1526,6 @@ fun ContinuousDownloadIndicator(
         label = "continuous_download_progress"
     )
     val infiniteTransition = rememberInfiniteTransition(label = "continuous_download_motion")
-    val orbitAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 950, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "download_orbit_angle"
-    )
     val arrowFlowPhase by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -1563,23 +1554,12 @@ fun ContinuousDownloadIndicator(
             style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
         )
 
-        // Determinate fill arc
-        val progressSweep = (animatedProgress * 360f).coerceAtLeast(18f)
-        drawArc(
-            color = accentColor.copy(alpha = 0.36f),
-            startAngle = -90f,
-            sweepAngle = progressSweep,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-        )
-
-        // Continuously orbiting bright sweep arc
+        // Determinate fill arc filling the circle as download progresses
+        val progressSweep = (animatedProgress * 360f).coerceAtLeast(12f)
         drawArc(
             color = accentColor,
-            startAngle = orbitAngle - 90f,
-            sweepAngle = 92f,
+            startAngle = -90f,
+            sweepAngle = progressSweep,
             useCenter = false,
             topLeft = topLeft,
             size = arcSize,
@@ -1617,63 +1597,6 @@ fun ContinuousDownloadIndicator(
             path = headPath,
             color = accentColor.copy(alpha = arrowAlpha),
             style = Stroke(width = arrowStroke, cap = StrokeCap.Round)
-        )
-    }
-}
-
-@Composable
-fun DownloadShimmerProgressBar(
-    progress: Float,
-    modifier: Modifier = Modifier,
-    accentColor: Color = MintElectric
-) {
-    val clampedProgress = progress.coerceIn(0f, 1f)
-    val animatedProgress by animateFloatAsState(
-        targetValue = clampedProgress,
-        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-        label = "shimmer_bar_progress"
-    )
-    val infiniteTransition = rememberInfiniteTransition(label = "shimmer_bar_wave")
-    val wavePhase by infiniteTransition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmer_wave_phase"
-    )
-    val trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.20f)
-
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(3.5.dp)
-            .clip(RoundedCornerShape(999.dp))
-    ) {
-        drawRect(color = trackColor)
-
-        val fillWidth = (this.size.width * animatedProgress).coerceAtLeast(this.size.width * 0.08f)
-        drawRoundRect(
-            color = accentColor.copy(alpha = 0.85f),
-            size = Size(fillWidth, this.size.height),
-            cornerRadius = CornerRadius(this.size.height / 2f, this.size.height / 2f)
-        )
-
-        // Continuous traveling highlight wave along the bar
-        val waveCenter = this.size.width * wavePhase
-        val waveWidth = (this.size.width * 0.34f).coerceAtLeast(24.dp.toPx())
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    Color.White.copy(alpha = 0.65f),
-                    Color.Transparent
-                ),
-                startX = waveCenter - waveWidth / 2f,
-                endX = waveCenter + waveWidth / 2f
-            ),
-            size = Size(fillWidth, this.size.height)
         )
     }
 }
